@@ -1,0 +1,34 @@
+Ducky Twister（太鸟转转转聊天室）  0.1.0 内测
+
+先看样式
+解压后打开 review/Ducky Twister-preview.html。右上角可以切换桌面、手机和深浅色。
+点击房间、发照片或文字都能操作。示例消息只在这次预览内保留。
+review/Ducky Twister-layout.png 是桌面和手机对照图。WebKit 图片为手机尺寸的网页截图。
+
+Windows
+windows 下的 EXE 是当前用户的 x64 内测安装器，尚未签名。
+也可以直接解压 portable.zip，保留所有文件和 site 目录，运行 DuckyTwister.exe。
+需要 .NET Framework 4.8 与 Microsoft Edge WebView2 Runtime。
+先退出应用再卸载。卸载会保留浏览器配置、服务数据库和自己放入目录的文件。
+
+在本机试聊
+电脑准备 Node.js 24，单独解压 server 下的服务端 ZIP，双击 Start-DuckyTwister.cmd。
+首次启动需要网络下载依赖。服务仅监听 127.0.0.1，保留服务窗口。
+在普通和隐私浏览器窗口分别访问 http://127.0.0.1:47831/ 并注册不同的昵称。
+第一人点加号建房，复制邀请码。另一人点加号加入房间。
+Windows 应用左下角的“连接服务”也可连接这台电脑上的本机服务。
+用设置里的“省流量”可以降低照片上传尺寸。点击聊天里的缩略图会获取大图。
+
+Android
+android 目录中是 Android 8 及以上版本的内测签名 APK。建议更新系统 WebView。
+手机默认体验示例。当前没有公网地址，手机中的 127.0.0.1 只指向手机自己。
+如使用已经授权的 USB 调试连接，可在电脑执行 adb reverse tcp:47831 tcp:47831
+再在应用的“预览 → 连接服务”中输入 http://127.0.0.1:47831 进行本地测试。
+收尾时用 adb reverse --remove tcp:47831 移除这条测试映射。
+
+iOS
+ios 内含自带静态页面和图标的 Xcode 源工程。当前没有 Mac 和签名环境，未生成 IPA。
+手机界面可先通过离线预览的手机按钮查看。
+
+本轮仅供本机审样，未部署公网。消息存储在服务端 SQLite 数据库中，没有端到端加密。
+请勿传入敏感资料。内测客户端不含后台离线推送。部署与备份说明在服务端 ZIP 内。

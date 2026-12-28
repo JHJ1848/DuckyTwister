@@ -1,0 +1,7 @@
+.tools/
+.cache/
+*.p12
+*.jks
+*.keystore
+__pycache__/
+.signing/

@@ -1,0 +1,9 @@
+**
+!Dockerfile
+!dist
+!dist/**
+!server
+!server/package.json
+!server/package-lock.json
+!server/*.js
+!server/schema.sql

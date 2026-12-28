@@ -1,0 +1,433 @@
+@media (max-width: 759px) {
+  :root {
+    --edge: 16px;
+    font-size: 16px;
+  }
+  .mobile-only {
+    display: inline-flex;
+  }
+  .shell {
+    grid-template-columns: 100%;
+    grid-template-rows: minmax(0, 1fr) auto;
+  }
+  .room-sidebar {
+    border: 0;
+    grid-row: 1;
+    padding-inline: var(--left) var(--right);
+  }
+  .conversation {
+    grid-row: 1;
+    grid-column: 1;
+    min-height: 0;
+    padding-left: var(--left);
+  }
+  .has-room .room-sidebar,
+  .has-room .rail,
+  .blank {
+    display: none;
+  }
+  .rail {
+    grid-row: 2;
+    display: flex;
+    flex-direction: row;
+    justify-content: space-evenly;
+    align-items: center;
+    padding: 6px var(--right) calc(5px + var(--bottom)) var(--left);
+    border-right: 0;
+    border-top: 1px solid var(--line);
+    background: var(--header);
+    gap: 0;
+  }
+  .rail-bottom {
+    display: contents;
+  }
+  .rail-brand,
+  .rail .theme-control,
+  .rail .profile,
+  .actions,
+  .head-tools .separator,
+  .faces-bar,
+  .album-btn,
+  .filter kbd {
+    display: none;
+  }
+  .rail .icon-btn {
+    width: 30%;
+    height: 52px;
+    flex-direction: column;
+    gap: 3px;
+  }
+  .rail .icon-btn span {
+    display: inline;
+    font-size: 11px;
+  }
+  .rail .rail-current,
+  .rail .rail-current:hover:not(:disabled) {
+    background: transparent;
+  }
+  .side-heading {
+    padding-inline: 18px 16px;
+    min-height: calc(73px + var(--top));
+  }
+  .side-heading h1 {
+    font-size: 22px;
+  }
+  .mobile-profile {
+    width: 44px;
+    height: 44px;
+    margin-left: -2px;
+  }
+  .create-room {
+    width: 44px;
+    height: 44px;
+    background: none;
+    box-shadow: none;
+    color: var(--strong);
+  }
+  .filter {
+    padding-inline: 19px;
+  }
+  .search-box {
+    height: 43px;
+    border-radius: 13px;
+  }
+  .search-box input,
+  .field input {
+    font-size: 16px;
+  }
+  .search-box .icon-btn {
+    width: 39px;
+    height: 39px;
+  }
+  .filter-tabs {
+    padding: 10px 20px;
+    gap: 10px;
+  }
+  .filter-tabs button {
+    height: 37px;
+    font-size: 14px;
+    padding-inline: 16px;
+  }
+  .room-list {
+    padding: 0 11px 12px;
+  }
+  .room {
+    gap: 13px;
+    min-height: 77px;
+    padding-inline: 12px;
+  }
+  .room-title b {
+    font-size: 16px;
+  }
+  .room-title time {
+    font-size: 12px;
+  }
+  .room-last {
+    font-size: 14px;
+  }
+  .room .cover {
+    width: 50px;
+    height: 50px;
+    border-radius: 15px;
+  }
+  .connect-line {
+    min-height: 46px;
+    padding-bottom: 0;
+  }
+  .chat-header {
+    min-height: calc(69px + var(--top));
+    gap: 2px;
+    padding-inline: 4px calc(7px + var(--right));
+  }
+  .chat-heading {
+    padding: 5px 0;
+    min-height: 48px;
+  }
+  .chat-heading h2 {
+    font-size: 17px;
+    line-height: 1.4;
+  }
+  .presence {
+    font-size: 11.5px;
+    gap: 6px;
+    margin-top: 1px;
+  }
+  .head-tools {
+    gap: 3px;
+  }
+  .head-tools .icon-btn,
+  .chat-header .back {
+    width: 43px;
+    height: 46px;
+    color: var(--text);
+  }
+  .live-link {
+    font-size: 11px;
+    line-height: 22px;
+    color: var(--muted);
+    min-height: 44px;
+    width: 42px;
+  }
+  .live-link:before {
+    position: absolute;
+    width: 38px;
+    height: 22px;
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    content: '';
+  }
+  .messages {
+    padding-block: 17px 21px;
+  }
+  .message {
+    gap: 10px;
+  }
+  .message-face .avatar {
+    width: 35px;
+    height: 35px;
+  }
+  .message + .message:not(.follow) {
+    margin-top: 20px;
+  }
+  .message.follow {
+    padding-left: 45px;
+  }
+  .mine.follow {
+    padding-left: 0;
+    padding-right: 45px;
+  }
+  .meta {
+    margin-bottom: 5px;
+    gap: 7px;
+    font-size: 12px;
+  }
+  .meta time {
+    font-size: 11px;
+  }
+  .date {
+    margin-bottom: 17px;
+  }
+  .content {
+    max-width: calc(100% - 72px);
+  }
+  .message.follow .content {
+    max-width: calc(100% - 27px);
+  }
+  .bubble {
+    font-size: 15.5px;
+    line-height: 1.6;
+    padding: 10px 14px;
+  }
+  .chat-photo {
+    border-radius: 13px;
+  }
+  .composer-wrap {
+    padding: 5px calc(12px + var(--right)) calc(12px + var(--bottom)) 12px;
+  }
+  .composer {
+    border-radius: 21px;
+  }
+  .compose-row {
+    padding: 6px 7px 6px 6px;
+    gap: 0;
+  }
+  .compose-row .icon-btn {
+    width: 44px;
+    height: 44px;
+  }
+  .compose-row textarea {
+    font-size: 16px;
+    min-height: 42px;
+    padding: 9px 0;
+    margin-inline: 7px;
+  }
+  .compose-row .send {
+    width: 40px;
+    height: 40px;
+    margin-block: 2px;
+    margin-right: 1px;
+    border-radius: 14px;
+  }
+  .compose-row .separator {
+    display: none;
+  }
+  .emoji-pop {
+    left: -49px;
+    bottom: calc(100% + 17px);
+    padding: 8px;
+    grid-template-columns: repeat(7, 1fr);
+    width: min(calc(100vw - var(--left) - var(--right) - 28px), 346px);
+    max-height: max(120px, calc(var(--app-height) - 145px - var(--bottom)));
+    overflow: auto;
+  }
+  .emoji-pop button {
+    width: 100%;
+    height: 43px;
+    font-size: 22px;
+  }
+  .dialog {
+    max-height: calc(var(--app-height) - 28px - var(--top) - var(--bottom));
+    width: min(94vw, 455px);
+    border-radius: 22px;
+    inset-block-start: var(--app-y);
+    inset-block-end: auto;
+    top: calc(var(--app-y) + var(--top) + (var(--app-height) - var(--top) - var(--bottom)) / 2);
+    transform: translateY(-50%);
+    margin: 0 auto;
+  }
+  .dialog[open] {
+    animation: none;
+  }
+  .dialog-header {
+    padding: 8px 9px 8px 20px;
+    min-height: 62px;
+  }
+  .dialog-header .icon-btn,
+  .server-label button,
+  .invite .icon-btn,
+  .password .icon-btn {
+    width: 44px;
+    height: 44px;
+  }
+  .password .icon-btn {
+    top: 1px;
+  }
+  .panel-body {
+    padding-inline: 19px;
+    gap: 15px;
+  }
+  .picker {
+    gap: 6px;
+  }
+  .row-btn {
+    font-size: 15px;
+    min-height: 53px;
+  }
+  .tabs button {
+    min-height: 43px;
+  }
+  .lightbox {
+    width: 100%;
+    max-height: var(--app-height);
+    height: var(--app-height);
+    border-radius: 0;
+    top: var(--app-y);
+    transform: none;
+    margin: 0;
+  }
+  .small-dialog {
+    width: min(89vw, 367px);
+  }
+  .primary,
+  .secondary {
+    min-height: 48px;
+  }
+  .login {
+    display: block;
+    padding: 0;
+    background: var(--panel);
+  }
+  .login-card {
+    display: flex;
+    flex-direction: column;
+    border: none;
+    border-radius: 0;
+    box-shadow: none;
+    min-height: 100%;
+    padding-bottom: var(--bottom);
+  }
+  .login-cover {
+    min-height: 0;
+    height: clamp(135px, 27svh, 260px);
+    background-position: 49% 54%;
+  }
+  .login form {
+    min-width: 0;
+    width: 100%;
+    max-width: 460px;
+    margin: 0 auto;
+    padding: 26px calc(25px + var(--right)) 22px calc(25px + var(--left));
+    gap: 14px;
+  }
+  .wordmark {
+    margin-bottom: 4px;
+  }
+  .login .auth-heading h2 {
+    font-size: 21px;
+  }
+}
+@media (max-width: 355px) {
+  :root {
+    --edge: 11px;
+  }
+  .chat-heading h2 {
+    font-size: 16px;
+  }
+  .live-link {
+    display: none;
+  }
+  .content {
+    max-width: calc(100% - 58px);
+  }
+  .message.follow .content {
+    max-width: calc(100% - 13px);
+  }
+  .compose-row .icon-btn {
+    width: 40px;
+  }
+  .side-heading {
+    min-height: calc(65px + var(--top));
+  }
+  .picker.faces {
+    grid-template-columns: repeat(4, 1fr);
+  }
+  .picker.covers {
+    gap: 3px;
+  }
+  .invite {
+    padding: 8px;
+  }
+}
+@media (pointer: coarse), (max-width: 759px) {
+  .actions {
+    display: none;
+  }
+  .message .payload {
+    -webkit-touch-callout: none;
+  }
+  /* Long press opens the app's reply / copy / save sheet. The system selection
+     toolbar would otherwise remain above the modal on Android. */
+  .message .bubble {
+    -webkit-user-select: none;
+    user-select: none;
+  }
+}
+@media (max-height: 500px) {
+  .chat-header {
+    min-height: calc(54px + var(--top));
+  }
+  .side-heading {
+    min-height: calc(58px + var(--top));
+  }
+  .compose-row {
+    padding-block: 4px;
+  }
+  .composer-wrap {
+    padding-bottom: calc(5px + var(--bottom));
+  }
+  .emoji-pop {
+    max-height: calc(var(--app-height) - 115px);
+    overflow: auto;
+  }
+  .attachment {
+    padding: 4px 8px;
+    margin-block: 4px;
+  }
+  .attachment img {
+    height: 34px;
+    width: 36px;
+  }
+  .login-cover {
+    display: none;
+  }
+}

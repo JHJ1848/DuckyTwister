@@ -1,0 +1,34 @@
+name: duckytwister-chat
+services:
+  chat:
+    image: duckytwister-chat:0.1.0-preview
+    build:
+      context: .
+      args:
+        NODE_IMAGE: ${NODE_IMAGE:-node:24-bookworm-slim}
+    restart: unless-stopped
+    init: true
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    pids_limit: 160
+    mem_limit: 768m
+    ports:
+      - "127.0.0.1:${DUCKYTWISTER_PORT:-47831}:47831"
+    volumes:
+      - chatdata:/var/lib/duckytwister
+    tmpfs:
+      - /tmp:size=64m,noexec,nosuid
+    environment:
+      PUBLIC_ORIGIN: ${PUBLIC_ORIGIN:-}
+      TRUST_PROXY: ${TRUST_PROXY:-0}
+      REGISTRATION: ${REGISTRATION:-closed}
+      REGISTER_INVITE: ${REGISTER_INVITE:-}
+      MAX_DB_MIB: ${MAX_DB_MIB:-2048}
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+volumes:
+  chatdata:
