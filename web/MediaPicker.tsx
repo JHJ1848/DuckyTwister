@@ -357,14 +357,21 @@ function PhotoPreview({
 }) {
   const [zoom, setZoom] = useState(false)
   const src = useObjectURL(files[index])
-  const origin = useRef<[number, number]>([0, 0])
+  const origin = useRef<{ id: number; x: number; y: number } | null>(null)
   useEffect(() => {
+    const cancel = () => {
+      origin.current = null
+    }
     const key = (e: KeyboardEvent) => {
       if (e.key === 'ArrowRight' && index < files.length - 1) move(index + 1)
       if (e.key === 'ArrowLeft' && index > 0) move(index - 1)
     }
     window.addEventListener('keydown', key)
-    return () => window.removeEventListener('keydown', key)
+    window.addEventListener('blur', cancel)
+    return () => {
+      window.removeEventListener('keydown', key)
+      window.removeEventListener('blur', cancel)
+    }
   }, [files, index, move])
   useEffect(() => setZoom(false), [index, files])
   return (
@@ -376,13 +383,25 @@ function PhotoPreview({
       <div
         className={'media-stage' + (zoom ? ' enlarged' : '')}
         onPointerDown={(e) => {
-          origin.current = [e.clientX, e.clientY]
+          if (e.button !== 0 || !e.isPrimary || zoom) {
+            origin.current = null
+            return
+          }
+          origin.current = { id: e.pointerId, x: e.clientX, y: e.clientY }
           e.currentTarget.setPointerCapture(e.pointerId)
         }}
+        onPointerCancel={() => {
+          origin.current = null
+        }}
+        onLostPointerCapture={() => {
+          origin.current = null
+        }}
         onPointerUp={(e) => {
-          if (zoom) return
-          const dx = e.clientX - origin.current[0],
-            dy = e.clientY - origin.current[1]
+          const initial = origin.current
+          if (zoom || !initial || initial.id !== e.pointerId) return
+          origin.current = null
+          const dx = e.clientX - initial.x,
+            dy = e.clientY - initial.y
           if (Math.abs(dx) > 48 && Math.abs(dx) > Math.abs(dy)) {
             if (dx < 0 && index < files.length - 1) move(index + 1)
             else if (dx > 0 && index > 0) move(index - 1)

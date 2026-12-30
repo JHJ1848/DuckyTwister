@@ -28,6 +28,19 @@ const voice: Record<string, [string, string, string, string]> = {
     'この音声を再生できません。システムを更新するか、別のブラウザーをお試しください。',
     '음성을 재생할 수 없습니다. 시스템을 업데이트하거나 다른 브라우저를 사용하세요.',
   ],
+  '录音已保存在本机，重启后可重试，退出账号后清除': [
+    '錄音已儲存在本機，重新啟動後可重試，登出後清除',
+    'Saved on this device. You can retry after restarting. Signing out clears the recording.',
+    '録音は端末に保存され、再起動後も再送できます。ログアウトすると削除されます。',
+    '녹음을 기기에 저장했습니다. 재시작해도 다시 보낼 수 있으며 로그아웃하면 삭제됩니다.',
+  ],
+  '附件仅保留到本次关闭，请勿退出应用': [
+    '附件僅保留至本次關閉，請勿退出應用程式',
+    'Keep the app open. This attachment could not be saved on this device.',
+    '添付ファイルはアプリを閉じると失われます。アプリを開いたままにしてください。',
+    '앱을 닫으면 첨부 파일이 사라집니다. 앱을 열어 두세요.',
+  ],
+  '正在恢复附件…': ['正在還原附件…', 'Restoring attachment…', '添付ファイルを復元中…', '첨부 파일 복원 중…'],
   '录音只保留到退出账号或关闭应用，重启后需重录': [
     '錄音僅保留至登出或關閉應用程式，重新啟動後需再次錄音',
     'This clip is kept until you sign out or close the app. Record again after restarting.',

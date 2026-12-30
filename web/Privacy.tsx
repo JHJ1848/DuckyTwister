@@ -1,6 +1,6 @@
 import { useState, useEffect, useRef } from 'react'
 import { ArrowDownToLine, RefreshCw, Trash2 } from 'lucide-react'
-import { type Client, errorText, cache } from './model'
+import { type Client, type Message, type Room, errorText, cache } from './model'
 import { Dialog, Spinner } from './ui'
 import { saveBlob, photoDownload, downloadFile } from './FileCard'
 import { ConsentFields, Retention, type Policy, type Rules } from './PrivacyConsent'
@@ -8,6 +8,7 @@ import { t, getLocale } from './i18n'
 
 type Kind = 'avatars' | 'images' | 'voice' | 'files' | 'stickers' | 'text'
 type Item = {
+  summary?: string
   roomId: number
   id: number
   kind: Kind
@@ -140,8 +141,36 @@ export function ConsentGate({
     </Dialog>
   )
 }
-type Props = { client: Client; back: () => void; close: () => void; account: () => void }
-export function PrivacyPanel({ client, back, close, account }: Props) {
+type Props = {
+  rooms: Room[]
+  jump: (m: Message) => void
+  client: Client
+  back: () => void
+  close: () => void
+  account: () => void
+}
+export function PrivacyPanel({ client, rooms, jump, back, close, account }: Props) {
+  const [manage, open] = useState(false)
+  const [masked, mask] = useState(true)
+  const [page, show] = useState<{ items: Item[]; before: number | null }>()
+  const [legacy, fallback] = useState(false)
+  const roomName = (item: Item) =>
+    rooms.find((r) => r.id === item.roomId)?.name || t('会话') + ' #' + item.roomId
+  async function more(before?: number) {
+    if (legacy) return show({ items: data?.items ?? [], before: null })
+    const next = await client.social<{ items: Item[]; before: number | null }>('/privacy/messages', { before })
+    show((prev) => ({
+      items: before ? [...(prev?.items ?? []), ...next.items] : next.items,
+      before: next.before,
+    }))
+  }
+  async function locate(r: Item) {
+    const m = (await client.history(r.roomId, { around: r.id })).messages.find(
+      (m) => m.id === r.id && !m.recalled,
+    )
+    if (!m) throw Error(t('消息已失效'))
+    jump(m)
+  }
   const [data, set] = useState<StorageInfo>()
   const [local, measure] = useState<number>()
   const [error, fail] = useState('')
@@ -155,7 +184,12 @@ export function PrivacyPanel({ client, back, close, account }: Props) {
   useEffect(() => {
     let live = true
     void client
-      .social<StorageInfo>('/privacy/data')
+      .social<StorageInfo>('/privacy/overview')
+      .catch(async (e) => {
+        if (e?.status !== 404) throw e
+        if (live) fallback(true)
+        return client.social<StorageInfo>('/privacy/data')
+      })
       .then((value) => {
         if (live) set(value)
       })
@@ -233,6 +267,7 @@ export function PrivacyPanel({ client, back, close, account }: Props) {
     }
     if (confirm === 'delete' && item) {
       await client.social('/privacy/delete', { id: item.id, roomId: item.roomId, confirm: String(item.id) })
+      show((prev) => prev && { ...prev, items: prev.items.filter((r) => r.id !== item.id) })
       pick(undefined)
     }
     if (confirm === 'clean' && preview)
@@ -254,21 +289,36 @@ export function PrivacyPanel({ client, back, close, account }: Props) {
       )[state],
     )
   return (
-    <Dialog title={t('隐私与数据')} back={back} close={close} className="privacy-panel">
+    <Dialog
+      key={String(manage)}
+      title={manage ? t('管理我的消息') : t('隐私与数据')}
+      back={
+        manage
+          ? () => {
+              open(false)
+              fail('')
+              show(undefined)
+            }
+          : back
+      }
+      close={close}
+      className="privacy-panel"
+    >
       <div className="panel-body">
         {error && (
           <button
             role="alert"
             onClick={() => {
               fail('')
-              refresh((x) => x + 1)
+              if (manage) void task(() => more(page?.before ?? undefined))
+              else refresh((x) => x + 1)
             }}
           >
             {error} · {t('重试')}
           </button>
         )}
         {!data && !error && <Spinner />}
-        {data && (
+        {data && !manage && (
           <>
             <section>
               <h3>
@@ -296,36 +346,21 @@ export function PrivacyPanel({ client, back, close, account }: Props) {
             </section>
             <Retention rules={data.rules} />
             <section>
-              <h3>{data.rules.enabled ? t('即将到期') : t('我的消息')}</h3>
-              <small>{t('最多显示 40 条。收藏只保存引用，请单独保存重要文件。')}</small>
-              {data.items.map((r) => (
-                <div className="privacy-item" key={r.id}>
-                  <div>
-                    <strong>
-                      {kind(r.kind)} · #{r.id}
-                    </strong>
-                    <small>{r.expiresAt ? t('到期') + ' ' + date(r.expiresAt) : date(r.createdAt)}</small>
-                  </div>
-                  <button
-                    aria-label={t('保存') + ' #' + r.id}
-                    disabled={busy}
-                    onClick={() => void task(() => save(r))}
-                  >
-                    <ArrowDownToLine size={17} />
-                  </button>
-                  <button
-                    aria-label={t('删除') + ' #' + r.id}
-                    disabled={busy}
-                    onClick={() => {
-                      pick(r)
-                      ask('delete')
-                    }}
-                  >
-                    <Trash2 size={16} />
-                  </button>
-                </div>
-              ))}
-              {!data.items.length && <p>{t('暂无内容')}</p>}
+              <button
+                className="secondary"
+                disabled={busy}
+                onClick={() => {
+                  open(true)
+                  void task(() => more())
+                }}
+              >
+                {t('管理我的消息')}
+              </button>
+              <small>
+                {t(
+                  '清缓存仅影响本机。删除云端消息会对所有成员撤回，包括附件。导出仅含资料、声明和仍可访问的本人发言，附件需另存。',
+                )}
+              </small>
             </section>
             <button className="secondary" disabled={busy} onClick={() => ask('export')}>
               {t('导出个人数据')}
@@ -415,6 +450,62 @@ export function PrivacyPanel({ client, back, close, account }: Props) {
             </button>
           </>
         )}
+        {manage && (
+          <section>
+            <button className="secondary" aria-pressed={!masked} onClick={() => mask(!masked)}>
+              {masked ? t('显示摘要') : t('隐藏摘要')}
+            </button>
+            <small>
+              {legacy ? t('当前服务仅返回最多 40 条。') : t('仅显示你仍可访问的发言，点击会话可定位原消息。')}
+            </small>
+            {page?.items.map((r) => (
+              <div className="privacy-item" key={r.id}>
+                <div>
+                  <button
+                    className="my-message-link"
+                    disabled={busy}
+                    onClick={() => void task(() => locate(r))}
+                  >
+                    <strong>
+                      {roomName(r)} · {kind(r.kind)}
+                    </strong>
+                    <small>{masked ? t('内容已隐藏') : r.summary || kind(r.kind)}</small>
+                  </button>
+                  <small>
+                    {date(r.createdAt) + (r.expiresAt ? ' · ' + t('到期') + ' ' + date(r.expiresAt) : '')}
+                  </small>
+                </div>
+                <button
+                  aria-label={t('保存') + ' #' + r.id}
+                  disabled={busy}
+                  onClick={() => void task(() => save(r))}
+                >
+                  <ArrowDownToLine size={17} />
+                </button>
+                <button
+                  aria-label={t('删除') + ' #' + r.id}
+                  disabled={busy}
+                  onClick={() => {
+                    pick(r)
+                    ask('delete')
+                  }}
+                >
+                  <Trash2 size={16} />
+                </button>
+              </div>
+            ))}
+            {busy && <Spinner />}
+            {!busy && page && !page.items.length && !page.before && <p>{t('暂无内容')}</p>}
+            {!busy && (!page || page.before) && (
+              <button className="secondary" onClick={() => void task(() => more(page?.before ?? undefined))}>
+                {page ? t('加载更多') : t('重试')}
+              </button>
+            )}
+            <button className="secondary" disabled={busy} onClick={() => ask('export')}>
+              {t('导出个人数据')}
+            </button>
+          </section>
+        )}
         {confirm && (
           <Dialog title={t('确认操作')} close={() => ask(undefined)} className="privacy-panel">
             <div className="panel-body">
@@ -427,6 +518,8 @@ export function PrivacyPanel({ client, back, close, account }: Props) {
                       ? t('撤回本人消息及其附件。所有会话成员将无法再从原消息读取，无法恢复。') +
                         ' #' +
                         item?.id +
+                        ' · ' +
+                        roomName(item!) +
                         ' · ' +
                         date(item!.createdAt)
                       : t('永久清理本批到期内容，涉及所有会话。仅媒体到期时保留未到期文字。操作不可恢复。') +

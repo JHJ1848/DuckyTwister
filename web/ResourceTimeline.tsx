@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { getLocale, number, t } from './i18n'
 import type { Message } from './model'
 
@@ -14,6 +14,20 @@ type Row = {
   count?: number
   partial?: boolean
   items?: Message[]
+  widths?: number[]
+}
+
+export type ResourceTimelineContext = {
+  settled: boolean
+  imageSize: (id: number, width: number, height: number) => void
+}
+
+const scrollPositions = new Map<string, number>()
+
+function rememberScroll(key: string, value: number) {
+  scrollPositions.delete(key)
+  scrollPositions.set(key, value)
+  if (scrollPositions.size > 32) scrollPositions.delete(scrollPositions.keys().next().value!)
 }
 
 function dateTitle(time: number, locale: string, now: Date) {
@@ -36,7 +50,14 @@ function dateTitle(time: number, locale: string, now: Date) {
   }
 }
 
-function compose(items: Message[], width: number, kind: ResourceKind, more: boolean, locale: string) {
+function compose(
+  items: Message[],
+  width: number,
+  kind: ResourceKind,
+  more: boolean,
+  locale: string,
+  imageSizes: Map<number, [number, number]>,
+) {
   const now = new Date()
   const groups: { id: string; label: string; items: Message[] }[] = []
   const dates = new Map<string, ReturnType<typeof dateTitle>>()
@@ -52,15 +73,9 @@ function compose(items: Message[], width: number, kind: ResourceKind, more: bool
     else groups.push({ ...group, items: [item] })
   }
 
-  const columns = kind === 'image' ? Math.max(2, Math.min(7, Math.floor((width + gap) / 85))) : 1
-  const rowHeight =
-    kind === 'image'
-      ? Math.round((width - gap * (columns - 1)) / columns) + gap
-      : kind === 'file'
-        ? 111
-        : kind === 'voice'
-          ? 97
-          : 87
+  const columns = 1
+  const imageHeight = Math.max(86, Math.min(145, Math.round(width / 5.3)))
+  const rowHeight = kind === 'file' ? 111 : kind === 'voice' ? 97 : 87
   const rows: Row[] = [],
     sections: Row[] = []
   let top = 0
@@ -76,10 +91,37 @@ function compose(items: Message[], width: number, kind: ResourceKind, more: bool
     rows.push(header)
     sections.push(header)
     top += dateHeight
-    for (let offset = 0; offset < group.items.length; offset += columns) {
-      const page = group.items.slice(offset, offset + columns)
-      rows.push({ key: `resource:${page[0].id}`, top, height: rowHeight, items: page })
-      top += rowHeight
+    if (kind === 'image') {
+      let page: Message[] = []
+      let widths: number[] = []
+      let occupied = 0
+      const flush = () => {
+        if (!page.length) return
+        rows.push({ key: `resource:${page[0].id}`, top, height: imageHeight + gap, items: page, widths })
+        top += imageHeight + gap
+        page = []
+        widths = []
+        occupied = 0
+      }
+      for (const item of group.items) {
+        const cached = imageSizes.get(item.id)
+        const imageWidth = item.image?.width || cached?.[0] || 1
+        const imageHeightValue = item.image?.height || cached?.[1] || 1
+        const ratio = Math.max(0.28, Math.min(3, imageWidth / imageHeightValue))
+        const tileWidth = Math.min(width, ratio * imageHeight)
+        const needed = tileWidth + (page.length ? gap : 0)
+        if (page.length && occupied + needed > width) flush()
+        page.push(item)
+        widths.push(tileWidth)
+        occupied += tileWidth + (page.length > 1 ? gap : 0)
+      }
+      flush()
+    } else {
+      for (let offset = 0; offset < group.items.length; offset += columns) {
+        const page = group.items.slice(offset, offset + columns)
+        rows.push({ key: `resource:${page[0].id}`, top, height: rowHeight, items: page })
+        top += rowHeight
+      }
     }
   }
   return { rows, sections, columns, height: top }
@@ -114,19 +156,37 @@ export function ResourceTimeline({
   more,
   footer,
   renderItem,
+  scrollKey,
+  jumpTo,
 }: {
   items: Message[]
   kind: ResourceKind
   more: boolean
   footer: ReactNode
-  renderItem: (item: Message) => ReactNode
+  renderItem: (item: Message, context: ResourceTimelineContext) => ReactNode
+  scrollKey?: string
+  jumpTo?: { id: number }
 }) {
   const area = useRef<HTMLDivElement>(null)
   const measure = useRef<HTMLDivElement>(null)
   const frame = useRef(0)
+  const settleTimer = useRef<number | undefined>(undefined)
+  const lastScrollKey = useRef<string | undefined>(undefined)
+  const lastJump = useRef<number | undefined>(undefined)
+  const imageSizes = useRef(new Map<number, [number, number]>())
   const [dimensions, setDimensions] = useState({ width: 342, height: 600 })
   const [top, setTop] = useState(0)
+  const [settled, setSettled] = useState(true)
+  const [imageSizeVersion, setImageSizeVersion] = useState(0)
   const locale = getLocale()
+
+  const imageSize = useCallback((id: number, width: number, height: number) => {
+    if (!Number.isFinite(width) || !Number.isFinite(height) || width <= 0 || height <= 0) return
+    if (imageSizes.current.has(id)) return
+    imageSizes.current.set(id, [width, height])
+    setImageSizeVersion((version) => version + 1)
+  }, [])
+  const renderContext = useMemo(() => ({ settled, imageSize }), [settled, imageSize])
 
   useLayoutEffect(() => {
     const size = () =>
@@ -137,12 +197,53 @@ export function ResourceTimeline({
     if (measure.current) observer.observe(measure.current)
     return () => observer.disconnect()
   }, [])
-  useEffect(() => () => cancelAnimationFrame(frame.current), [])
+  useEffect(
+    () => () => {
+      cancelAnimationFrame(frame.current)
+      clearTimeout(settleTimer.current)
+    },
+    [],
+  )
 
   const layout = useMemo(
-    () => compose(items, dimensions.width, kind, more, locale),
-    [items, dimensions.width, kind, more, locale],
+    () => compose(items, dimensions.width, kind, more, locale, imageSizes.current),
+    [items, dimensions.width, kind, more, locale, imageSizeVersion],
   )
+  useEffect(() => {
+    const el = area.current
+    if (!el) return
+    let frameId = 0
+    let attempts = 0
+    const restore = () => {
+      if (el.clientHeight === 0 && attempts++ < 24) {
+        frameId = requestAnimationFrame(restore)
+        return
+      }
+      if (
+        jumpTo?.id !== undefined &&
+        (jumpTo.id !== lastJump.current || scrollKey !== lastScrollKey.current)
+      ) {
+        const row = layout.rows.find((candidate) => candidate.items?.some((item) => item.id === jumpTo.id))
+        if (row) {
+          lastJump.current = jumpTo.id
+          lastScrollKey.current = scrollKey
+          el.scrollTop = row.top
+          setTop(row.top)
+          if (scrollKey) rememberScroll(scrollKey, row.top)
+        }
+        return
+      }
+      if (scrollKey !== lastScrollKey.current) {
+        const restored = scrollKey ? (scrollPositions.get(scrollKey) ?? 0) : 0
+        if (items.length === 0 && restored > 0) return
+        lastScrollKey.current = scrollKey
+        el.scrollTop = restored
+        setTop(restored)
+      }
+    }
+    frameId = requestAnimationFrame(restore)
+    return () => cancelAnimationFrame(frameId)
+  }, [items.length, jumpTo?.id, layout.rows, scrollKey])
   const start = firstRow(layout.rows, Math.max(0, top - overscan))
   const end = firstRow(layout.rows, top + dimensions.height + overscan) + 1
   let sticky: Row | undefined
@@ -156,6 +257,10 @@ export function ResourceTimeline({
       className="resource-scroll"
       onScroll={(event) => {
         const value = event.currentTarget.scrollTop
+        if (scrollKey) rememberScroll(scrollKey, value)
+        setSettled(false)
+        clearTimeout(settleTimer.current)
+        settleTimer.current = window.setTimeout(() => setSettled(true), 190)
         cancelAnimationFrame(frame.current)
         frame.current = requestAnimationFrame(() => setTop(value))
       }}
@@ -172,9 +277,13 @@ export function ResourceTimeline({
               {row.items ? (
                 <div
                   className={'resource-item-row ' + kind}
-                  style={{ gridTemplateColumns: `repeat(${layout.columns}, minmax(0, 1fr))` }}
+                  style={{
+                    gridTemplateColumns: row.widths
+                      ? row.widths.map((value) => `${value}px`).join(' ')
+                      : `repeat(${layout.columns}, minmax(0, 1fr))`,
+                  }}
                 >
-                  {row.items.map(renderItem)}
+                  {row.items.map((item) => renderItem(item, renderContext))}
                 </div>
               ) : (
                 <Header row={row} />

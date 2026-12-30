@@ -132,6 +132,51 @@
   align-items: center;
   justify-content: flex-start;
 }
+@media (min-width: 760px) {
+  .shell .chat-header,
+  .shell .club-brand {
+    min-height: calc(54px + var(--top));
+  }
+  .shell .club-brand {
+    padding-inline: 15px;
+    gap: 9px;
+  }
+  .club-brand h1 {
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    font-size: 18px;
+  }
+  .shell .chat-header {
+    gap: 0;
+    padding-left: clamp(10px, 1.6vw, 23px);
+  }
+  .shell .chat-heading {
+    padding: 4px 6px;
+    min-height: 38px;
+    gap: 10px;
+  }
+  .shell .chat-heading:hover {
+    background: var(--hover);
+  }
+  .shell .chat-heading .presence {
+    flex: none;
+    max-width: 128px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    display: block;
+  }
+  .shell .chat-heading .presence i {
+    margin-right: 6px;
+    vertical-align: 2px;
+  }
+  .shell .chat-heading h2 {
+    min-width: 0;
+  }
+  .shell .chat-header:has(.tag-jump) .presence {
+    max-width: max(72px, 50%);
+  }
+}
 .presence {
   min-width: 0;
   color: var(--muted);

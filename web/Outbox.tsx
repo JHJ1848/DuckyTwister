@@ -1,4 +1,5 @@
-import { snapshot } from './compat'
+import { snapshot, usePolicy } from './compat'
+import { readMedia, removeMedia, saveMedia, trackPendingWrite } from './pendingMedia'
 import { BirdSticker, StickerThumb } from './Sticker'
 import { VoicePlayer, voiceTrace } from './Voice'
 import { useEffect, useLayoutEffect, useMemo, useState } from 'react'
@@ -15,28 +16,37 @@ type Entry = Post & {
   error?: string
   retryAt?: number
   missing?: boolean
+  media?: boolean
+  stored?: boolean
+  loading?: boolean
 }
 type Channel = {
   items: Entry[]
   running: Set<boolean>
+  restoring?: Promise<void>
+  writing?: Promise<void>
+  ready: Map<string, Promise<{ payload: Post; stored: boolean; issue?: unknown }>>
   revoked: boolean
   render?: (items: Entry[]) => void
   progress?: (p: { id: string; percent: number }) => void
 }
 const channels = new WeakMap<Rooms['client'], Map<number, Channel>>()
 export function releaseQueue(client: Rooms['client'], id?: number) {
+  // Revocation covers queues never opened during this session, too.
+  void removeMedia(client.key, id).catch(() => {})
   const map = channels.get(client)
   if (!map) return
   for (const [key, q] of map)
     if (!id || id === key) {
       q.revoked = true
       q.items = []
+      q.ready.clear()
       map.delete(key)
     }
 }
 const limit = 32
-const mediaPost = (x: Post) => !!(x.file || x.voice || x.source || x.document)
-function restore(key: string) {
+const mediaPost = (x: Post & { media?: boolean }) => !!(x.media || x.file || x.voice || x.source || x.document)
+function restore(key: string): Entry[] {
   const saved = cache.get<Entry[]>(key, [])
   if (!Array.isArray(saved)) return []
   return saved
@@ -46,25 +56,47 @@ function restore(key: string) {
         x &&
         typeof x.text === 'string' &&
         typeof x.clientId === 'string' &&
-        /^[a-f0-9-]{36}$/i.test(x.clientId) &&
+        /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i.test(x.clientId) &&
         Number.isFinite(x.at),
     )
-    .map(({ clientId, text, at, missing, mentions, stickerId, officialSticker, resumeAfterUpgrade }) => ({
-      resumeAfterUpgrade: resumeAfterUpgrade === true && !missing,
-      clientId,
-      text,
-      at,
-      mentions,
-      stickerId,
-      officialSticker,
-      missing: !!missing,
-      error: missing ? '附件或引用已失效，请重新选择' : '尚未确认送达',
-    }))
+    .map(
+      ({
+        clientId,
+        text,
+        at,
+        missing,
+        mentions,
+        stickerId,
+        officialSticker,
+        resumeAfterUpgrade,
+        media,
+        replyTo,
+        retryAt,
+      }) => {
+        if (replyTo && (!Number.isSafeInteger(replyTo.id) || replyTo.id <= 0)) missing = true
+        return {
+          resumeAfterUpgrade: resumeAfterUpgrade === true && !missing,
+          clientId,
+          text,
+          at,
+          mentions,
+          stickerId,
+          officialSticker,
+          replyTo: replyTo && !missing ? { id: replyTo.id } : undefined,
+          retryAt: Number.isFinite(retryAt) ? retryAt : undefined,
+          media: !!media && !missing,
+          loading: !!media && !missing,
+          missing: !!missing,
+          error: missing ? '附件或引用已失效，请重新选择' : '尚未确认送达',
+        }
+      },
+    )
 }
 
 export function useOutbox(chat: Rooms, messages: Message[]) {
   const { client, active, listeners, delivered, notice } = chat
   const room = active!.id
+  const policy = usePolicy()
   const key = client.key + 'outbox:' + room
   const [channel] = useState(() => {
     let map = channels.get(client)
@@ -76,7 +108,7 @@ export function useOutbox(chat: Rooms, messages: Message[]) {
     if (!q) {
       const cached = restore(key)
       if (active?.isPlaza && !cached.length) cached.push(...restore(client.key + 'outbox'))
-      q = { items: cached, running: new Set<boolean>(), revoked: false }
+      q = { items: cached, ready: new Map(), running: new Set<boolean>(), revoked: false }
       map.set(room, q)
     }
     return q
@@ -85,48 +117,80 @@ export function useOutbox(chat: Rooms, messages: Message[]) {
   const [upload, setUpload] = useState<{ id: string; percent: number }>()
 
   const sent = useMemo(
-    () => new Set(messages.filter((m) => m.user.id === client.user.id).map((m) => m.clientId)),
-    [messages, client],
+    () =>
+      new Set(messages.filter((m) => m.roomId === room && m.user.id === client.user.id).map((m) => m.clientId)),
+    [messages, client, room],
   )
   function save(next: Entry[]) {
+    if (channel.revoked) return false
+    const previous = channel.items
     channel.items = next
-    if (channel.revoked) return
     channel.render?.(next)
+    for (const old of previous) {
+      if (!mediaPost(old) || next.some((x) => x.clientId === old.clientId)) continue
+      channel.ready.delete(old.clientId)
+      void removeMedia(client.key, room, old.clientId).catch(() => {})
+    }
     if (!next.length) cache.remove(key)
     else if (
       !cache.set(
         key,
-        next.map(
-          ({
-            text,
-            at,
-            clientId,
-            file,
-            voice,
-            source,
-            document,
-            mentions,
-            replyTo,
-            missing,
-            resumeAfterUpgrade,
-            stickerId,
-            officialSticker,
-          }) => ({
-            text,
-            at,
-            clientId,
-            mentions,
-            stickerId,
-            officialSticker,
-            resumeAfterUpgrade,
-            missing: !!(file || voice || source || document || replyTo || missing),
-          }),
-        ),
+        next.map((x) => ({
+          text: x.text,
+          at: x.at,
+          clientId: x.clientId,
+          mentions: x.mentions,
+          stickerId: x.stickerId,
+          officialSticker: x.officialSticker,
+          replyTo: x.replyTo && { id: x.replyTo.id },
+          retryAt: x.retryAt,
+          media: mediaPost(x),
+          missing: x.missing && !x.media,
+          // A restart can interrupt the request before the 426 response arrives.
+          resumeAfterUpgrade: !x.error || x.resumeAfterUpgrade === true,
+        })),
       )
     ) {
-      cache.remove(key)
+      // Keep the previous journal intact if the new snapshot exceeds quota.
       notice('本机空间不足，未确认消息只保留到本次关闭')
+      return false
     }
+    return true
+  }
+  async function hydrate() {
+    for (const item of channel.items.filter((x) => x.loading)) {
+      if (channel.revoked || !channel.items.includes(item)) continue
+      let patch: Partial<Entry>
+      try {
+        patch = { ...(await readMedia(client.key, room, item.clientId)), stored: true }
+      } catch {
+        patch = { missing: true, error: '附件或引用已失效，请重新选择' }
+      }
+      if (channel.revoked || !channel.items.includes(item)) continue
+      channel.items = channel.items.map((x) => (x === item ? { ...x, ...patch, loading: false } : x))
+      channel.render?.(channel.items)
+    }
+  }
+  // Store queued attachments independently of network progress. Compress one image
+  // at a time and preserve its exact upload bytes for retries.
+  function prepare(item: Entry, journaled: boolean) {
+    const active = () => !channel.revoked && channel.items.some((x) => x.clientId === item.clientId)
+    const job = (channel.writing ?? Promise.resolve())
+      .then(async () => {
+        let payload: Post = item
+        if (active() && item.source && !item.source.original) {
+          const file = await optimize(item.source.file, item.source.compact)
+          payload = { ...item, source: undefined, file }
+        }
+        const stored =
+          active() && journaled && (await saveMedia(client.key, room, payload, active).catch(() => false))
+        if (!stored && active() && !cache.isPrivate(client.key)) notice('附件仅保留到本次关闭，请勿退出应用')
+        return { payload, stored }
+      })
+      .catch((issue: unknown) => ({ payload: item, stored: false, issue }))
+    channel.ready.set(item.clientId, job)
+    channel.writing = job.then(() => {})
+    trackPendingWrite(channel.writing)
   }
   function discard(id: string) {
     save(channel.items.filter((x) => x.clientId !== id))
@@ -144,12 +208,20 @@ export function useOutbox(chat: Rooms, messages: Message[]) {
       while (!channel.revoked) {
         const item = channel.items.find((x) => !x.error && mediaPost(x) === media)
         if (!item) break
+        let stored = item.stored
         try {
           let payload: Post = item
-          if (item.source && !item.source.original) {
-            const file = await optimize(item.source.file, item.source.compact)
+          if (media) {
+            const ready = await channel.ready.get(item.clientId)
             if (channel.revoked || !channel.items.includes(item)) continue
-            payload = { ...item, file, source: undefined }
+            if (ready) {
+              stored = ready.stored
+              if (ready.issue) {
+                channel.ready.delete(item.clientId)
+                throw ready.issue
+              }
+              payload = ready.payload
+            }
           }
           if (item.voice) voiceTrace('upload', 'STARTED')
           if (media) channel.progress?.({ id: item.clientId, percent: 0 })
@@ -174,9 +246,10 @@ export function useOutbox(chat: Rooms, messages: Message[]) {
             e instanceof RequestError && (!e.status || e.status >= 500) ? '尚未确认送达' : errorText(e)
           const retryAt =
             e instanceof RequestError && e.retryAfter ? Date.now() + 1000 * e.retryAfter : undefined
-          const resumeAfterUpgrade =
-            ['blocked', 'required'].includes(snapshot().status) && !media && !item.replyTo
-          save(channel.items.map((x) => (x === item ? { ...x, error, retryAt, resumeAfterUpgrade } : x)))
+          const resumeAfterUpgrade = ['blocked', 'required'].includes(snapshot().status)
+          save(
+            channel.items.map((x) => (x === item ? { ...x, error, retryAt, resumeAfterUpgrade, stored } : x)),
+          )
         }
       }
     } finally {
@@ -201,44 +274,49 @@ export function useOutbox(chat: Rooms, messages: Message[]) {
       notice('待发送的消息较多，请先处理聊天区中的未送达消息')
       return false
     }
-    save([...queue, ...posts.map((post) => ({ ...post, at: Date.now() }))])
+    const incoming = posts.map((post) => ({ ...post, at: Date.now() }))
+    const journaled = save([...queue, ...incoming])
+    for (const item of incoming) if (mediaPost(item)) prepare(item, journaled)
     void pump(false)
     void pump(true)
     return true
   }
-  async function retry(id: string) {
-    const original = channel.items.find((i) => i.clientId === id)
-    if (!original?.error || original.missing || channel.revoked) return
-    try {
-      const page = await client.history(room, { clientId: id })
-      if (channel.revoked || !channel.items.includes(original)) return
-      const sent = page.messages.find((m) => m.user.id === client.user.id && m.clientId === id)
-      if (sent) {
-        discard(id)
-        publish(sent)
-        return
-      }
-    } catch {
-      notice('尚未确认送达')
+  async function reconcile(item: Entry, manual: boolean, cancelled: () => boolean) {
+    if (channel.revoked || !channel.items.includes(item) || item.loading || !item.error) return
+    const id = item.clientId
+    const page = await client.history(room, { clientId: id })
+    if (cancelled() || channel.revoked || !channel.items.includes(item)) return
+    const confirmed = page.messages.find(
+      (m) => m.roomId === room && m.user.id === client.user.id && m.clientId === id,
+    )
+    if (confirmed) {
+      discard(id)
+      publish(confirmed)
       return
     }
-    save(
-      channel.items.map((x) =>
-        x.clientId === id && x.error && !x.missing && (x.retryAt || 0) <= Date.now()
-          ? { ...x, error: undefined, retryAt: undefined }
-          : x,
-      ),
-    )
-    void pump(false)
-    void pump(true)
+    if ((!manual && !item.resumeAfterUpgrade) || item.missing || (item.retryAt || 0) > Date.now()) return
+    // Replay only after checking the original id in this account and room.
+    const next = { ...item, error: undefined, retryAt: undefined, resumeAfterUpgrade: false }
+    const journaled = save(channel.items.map((x) => (x === item ? next : x)))
+    if (mediaPost(next) && !item.stored && !channel.ready.has(id)) prepare(next, journaled)
+    void pump(mediaPost(next))
+  }
+  async function retry(id: string) {
+    const item = channel.items.find((x) => x.clientId === id)
+    if (!item || item.missing) return
+    try {
+      await reconcile(item, true, () => false)
+    } catch {
+      if (!channel.revoked) notice('尚未确认送达')
+    }
   }
   useLayoutEffect(() => {
     channel.render = render
     channel.progress = setUpload
+    channel.restoring ??= hydrate()
     render(channel.items)
     if (active?.isPlaza && channel.items.length && cache.get(client.key + 'outbox', null)) {
-      save(channel.items)
-      cache.remove(client.key + 'outbox')
+      if (save(channel.items)) cache.remove(client.key + 'outbox')
     }
     return () => {
       channel.render = undefined
@@ -251,31 +329,14 @@ export function useOutbox(chat: Rooms, messages: Message[]) {
     if (remaining.length !== channel.items.length) save(remaining)
   }, [messages])
   useEffect(() => {
-    if (chat.status !== 'up') return
+    if (chat.status !== 'up' || policy.status !== 'compatible') return
     let cancelled = false
     const verify = async () => {
+      await channel.restoring
       for (const x of channel.items.filter((x) => x.error)) {
-        if (cancelled || document.hidden) return
+        if (cancelled || channel.revoked || document.hidden) return
         try {
-          const page = await client.history(room, { clientId: x.clientId })
-          if (cancelled) return
-          const m = page.messages.find((m) => m.user.id === client.user.id && m.clientId === x.clientId)
-          if (m && channel.items.includes(x)) {
-            discard(x.clientId)
-            publish(m)
-          } else if (
-            !m &&
-            x.resumeAfterUpgrade &&
-            !x.missing &&
-            !channel.revoked &&
-            channel.items.includes(x)
-          ) {
-            // Only a verified absence allows replay. Retain the same idempotency key.
-            save(
-              channel.items.map((y) => (y === x ? { ...y, resumeAfterUpgrade: false, error: undefined } : y)),
-            )
-            void pump(false)
-          }
+          await reconcile(x, false, () => cancelled)
         } catch {
           break
         }
@@ -287,7 +348,7 @@ export function useOutbox(chat: Rooms, messages: Message[]) {
       cancelled = true
       document.removeEventListener('visibilitychange', verify)
     }
-  }, [chat.status, chat.revision, client, room])
+  }, [chat.status, chat.revision, client, room, policy.status])
   return { enqueueBatch, upload, items: items.filter((x) => !sent.has(x.clientId)), enqueue, retry, discard }
 }
 
@@ -354,7 +415,7 @@ export function Outgoing({
                   user: chat.me,
                   roomId: chat.active!.id,
                   image: null,
-                  replyTo: item.replyTo ?? null,
+                  replyTo: null,
                   createdAt: item.at,
                 }}
               />
@@ -380,11 +441,18 @@ export function Outgoing({
             {percent === undefined ? '等待发送' : percent === 100 ? '等待确认' : '上传中 ' + percent + '%'}
           </small>
         )}
-        {item.error && (
+        {item.loading && <small role="status">正在恢复附件…</small>}
+        {item.error && !item.loading && (
           <div role="alert" className="post-error">
             <CircleAlert size={14} />
             {item.error}
-            {item.voice && <small>录音只保留到退出账号或关闭应用，重启后需重录</small>}
+            {item.voice && (
+              <small>
+                {item.stored
+                  ? '录音已保存在本机，重启后可重试，退出账号后清除'
+                  : '录音只保留到退出账号或关闭应用，重启后需重录'}
+              </small>
+            )}
             {!item.missing && (
               <button disabled={!!wait} onClick={() => retry(item.clientId)}>
                 {wait ? wait + ' 秒后重试' : '重新发送'}

@@ -18,6 +18,19 @@ internal sealed class LocalVault
     private readonly JavaScriptSerializer json = new() { MaxJsonLength = int.MaxValue, RecursionLimit = 12 };
     private readonly string home, metadata, pointer, owner, instance, metadataId;
     private Ledger state = new();
+    private readonly string account;
+    private Migration? proposed;
+
+    internal sealed class Migration
+    {
+        public string token { get; set; } = NewId();
+        public string source { get; set; } = "";
+        public string target { get; set; } = "";
+        public long bytes { get; set; }
+        public ulong free { get; set; }
+        internal string? Parent;
+        internal string ParentIdentity = "";
+    }
 
     private sealed class Copy
     {
@@ -267,8 +280,12 @@ internal sealed class LocalVault
         return data;
     }
 
-    internal LocalVault(string home, string account)
+    internal LocalVault(string home, string account) : this(home, account, null) { }
+
+    // Relocation accepts only the original directory, never a copy of its marker.
+    internal LocalVault(string home, string account, string? relocated)
     {
+        this.account = account;
         if (account == null || !Regex.IsMatch(account, @"\A[a-f0-9]{64}\z")) throw new ArgumentException(nameof(account));
         this.home = Folder(home, true);
         var store = Path.Combine(this.home, "Vaults");
@@ -288,12 +305,33 @@ internal sealed class LocalVault
         metadataId = Identity(metadata, true);
         DefaultRoot = Path.Combine(metadata, "default");
         pointer = Path.Combine(metadata, "current");
+        if (relocated != null) Check(Exists(pointer));
         if (!Exists(pointer))
         {
             Check(!Directory.EnumerateFileSystemEntries(metadata).Any());
             var first = new Copy { Path = DefaultRoot, Id = NewId() };
             Initialize(first);
             Save(new Ledger { Owner = owner, Active = first });
+        }
+        if (relocated != null)
+        {
+            state = Load();
+            Check(!Paths.Equals(state.Active.Path, DefaultRoot));
+            var previousParent = Path.GetDirectoryName(Root);
+            state.Active.Path = Folder(relocated);
+            AssertOwned(state.Active);
+            Check(!Paths.Equals(Root, DefaultRoot) && !Paths.Equals(Root, Archive(state.Active)));
+            CheckRecords(Root, Inventory(Root), CancellationToken.None);
+            // Drive-letter changes can also move sibling backups. Update only
+            // those whose marker, physical identity and category IDs still match.
+            foreach (var old in state.Old.Where(c => Paths.Equals(Path.GetDirectoryName(c.Path), previousParent)))
+            {
+                string original = old.Path;
+                old.Path = Path.Combine(Path.GetDirectoryName(Root)!, Path.GetFileName(original));
+                try { AssertOwned(old); }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { old.Path = original; }
+            }
+            Save(state);
         }
         Recover();
     }
@@ -449,25 +487,108 @@ internal sealed class LocalVault
         return json.Deserialize<List<Item>>(body);
     }
 
-    private static void Space(string path, long size)
+    private static ulong Space(string path, long size)
     {
         if (!GetDiskFreeSpaceEx(path, out ulong available, out _, out _)) throw new IOException("无法检查磁盘空间。", new Win32Exception());
         if (available < (ulong)size) throw new IOException("目标磁盘可用空间不足。");
+        return available;
+    }
+
+    internal ulong Available => Space(Root, 0);
+
+    private static void CheckLayout(List<Item> items)
+    {
+        foreach (var item in items)
+            Check(item.Directory ? Categories.Contains(item.Name) : item.Name == Marker ||
+                Regex.IsMatch(item.Name, @"\A(?:chats|images|voice|files)\\[a-f0-9]{64}\.bin\z"));
+    }
+
+    private void CheckRecords(string root, List<Item> items, CancellationToken cancel, bool checkQueue = false)
+    {
+        CheckLayout(items);
+        var attachments = new Dictionary<string, string>();
+        var required = new List<(string Room, string ClientId)>();
+        foreach (var item in items)
+        {
+            cancel.ThrowIfCancellationRequested();
+            if (item.Name == Marker || item.Directory) continue;
+            string tag = VaultFiles.Validate(Path.Combine(root, item.Name), account, checkQueue ? required : null);
+            if (Path.GetDirectoryName(item.Name) == "files")
+                attachments.Add(Path.GetFileNameWithoutExtension(item.Name), tag);
+        }
+        // Match the authenticated room tag as well as the opaque per-message key.
+        foreach (var (room, clientId) in required)
+        {
+            string key = Hash("pending-file:" + room + ":" + clientId).ToLowerInvariant();
+            string tag = "pending-v1:" + Hash("pending-room:" + room).ToLowerInvariant();
+            if (!attachments.TryGetValue(key, out string saved) || saved != tag)
+                throw new InvalidOperationException("MISSING_ATTACHMENT");
+        }
+    }
+
+    private ulong CheckSpace(string destination, long total, List<Item> items)
+    {
+        long receipts = checked(2097152L + items.Sum(i => 1024L + i.Name.Length * 8L));
+        Space(metadata, receipts);
+        long overhead = Paths.Equals(Path.GetPathRoot(metadata), Path.GetPathRoot(destination)) ? receipts : 0;
+        return Space(destination, checked(total + 4096L * items.Count + 1048576 + overhead));
+    }
+
+    internal Migration Preview(string? parent)
+    {
+        proposed = null;
+        Recover();
+        bool reset = parent == null;
+        Check(!reset || !Paths.Equals(Root, DefaultRoot));
+        var destination = reset ? metadata : Parent(parent!);
+        var items = Inventory(Root);
+        CheckLayout(items);
+        long total = items.Where(i => i.Name != Marker).Sum(i => i.Length);
+        ulong free = CheckSpace(destination, total, items);
+        if (reset && Exists(DefaultRoot))
+        {
+            var prior = state.Old.SingleOrDefault(c => Paths.Equals(c.Path, DefaultRoot));
+            Check(prior != null);
+            AssertOwned(prior!);
+        }
+        // Probe with an exclusive ephemeral file. Never truncate an existing path.
+        using (var probe = new FileStream(Path.Combine(destination, "." + NewId() + ".tmp"),
+            FileMode.CreateNew, FileAccess.Write, FileShare.None, 1, FileOptions.DeleteOnClose))
+        {
+            probe.WriteByte(0);
+            probe.Flush(true);
+        }
+        var plan = new Migration { source = Root, bytes = total, free = free,
+            Parent = reset ? null : destination, ParentIdentity = Identity(destination, true) };
+        plan.target = reset ? DefaultRoot : Path.Combine(destination, "DuckyTwister-" + plan.token);
+        if (!reset) Check(!Exists(plan.target));
+        proposed = plan;
+        return plan;
     }
 
     internal void Migrate(string? parent, Action<string, long, long> progress)
     {
+        if (parent == null && Paths.Equals(Root, DefaultRoot)) return;
+        Move(Preview(parent).token, progress, CancellationToken.None);
+    }
+
+    internal void Move(string token, Action<string, long, long> progress, CancellationToken cancel)
+    {
+        var plan = proposed;
+        proposed = null;
+        if (plan == null || plan.token != token) throw new InvalidOperationException("STALE");
         Recover();
-        bool reset = parent == null;
-        if (reset && Paths.Equals(Root, DefaultRoot)) return;
-        string destination = reset ? metadata : Parent(parent!);
+        bool reset = plan.Parent == null;
+        string destination = reset ? metadata : Parent(plan.Parent!);
+        Check(Paths.Equals(plan.source, Root) && Identity(destination, true) == plan.ParentIdentity);
         var source = state.Active;
         var items = Inventory(Root);
+        CheckLayout(items);
         long total = items.Where(i => i.Name != Marker).Sum(i => i.Length);
-        Space(destination, checked(total + 4096L * items.Count + 1048576));
-        Space(metadata, checked(2097152L + items.Sum(i => 1024L + i.Name.Length * 8L)));
-        var next = new Copy { Id = NewId() };
-        next.Path = reset ? Archive(next) : Path.Combine(destination, "DuckyTwister-" + next.Id);
+        CheckSpace(destination, total, items);
+        var next = new Copy { Id = plan.token };
+        next.Path = reset ? Archive(next) : plan.target;
+        cancel.ThrowIfCancellationRequested();
         try
         {
             Initialize(next);
@@ -480,12 +601,9 @@ internal sealed class LocalVault
             AssertOwned(next);
             foreach (var item in items)
             {
+                cancel.ThrowIfCancellationRequested();
                 string target = Path.Combine(next.Path, item.Name);
-                if (item.Directory)
-                {
-                    if (!Categories.Contains(item.Name)) NewFolder(target);
-                    continue;
-                }
+                if (item.Directory) continue;
                 Folder(Path.GetDirectoryName(target)!);
                 var original = Path.Combine(Root, item.Name);
                 Folder(Path.GetDirectoryName(original)!);
@@ -502,6 +620,7 @@ internal sealed class LocalVault
             Verify(Same(items, cloned, false));
             for (int index = 0; index < items.Count; index++)
             {
+                cancel.ThrowIfCancellationRequested();
                 Item from = items[index], to = cloned[index];
                 if (to.Directory) continue;
                 to.Hash = Transfer(Path.Combine(next.Path, to.Name), null,
@@ -509,9 +628,13 @@ internal sealed class LocalVault
                 if (to.Name != Marker) Verify(to.Hash == from.Hash);
             }
             Verify(done == total);
+            progress("inspect", 0, total);
+            CheckRecords(next.Path, cloned, cancel, checkQueue: true);
+            cancel.ThrowIfCancellationRequested();
             StoreReceipt(source, items);
             StoreReceipt(next, cloned);
             Save(state);
+            cancel.ThrowIfCancellationRequested();
             progress("switch", total, total);
             AssertOwned(source);
             AssertOwned(next);
@@ -533,6 +656,14 @@ internal sealed class LocalVault
             }
             old.Add(source);
             Save(new Ledger { Owner = owner, Active = next, Old = old });
+            AssertActive();
+        }
+        catch (OperationCanceledException)
+        {
+            Recover();
+            // Recovery issues a receipt only for an intact, verified subset.
+            if (state.Old.Any(c => c.Id == next.Id)) Clean(next.Path);
+            throw;
         }
         catch
         {

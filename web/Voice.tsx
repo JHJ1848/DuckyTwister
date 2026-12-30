@@ -615,14 +615,16 @@ export function VoiceRecorder({ entry, onSend, notify, disabledReason, scope = '
   )
 }
 
-type Remote = { client: Client; message: Message }
-export function VoicePlayer({ client, message }: Remote) {
+type Remote = { client: Client; message: Message; sequence?: boolean }
+const queuedVoices = new Map<HTMLAudioElement, { key: string; id: number; play: () => void }>()
+export function VoicePlayer({ client, message, sequence }: Remote) {
   if (!message.voice || message.recalled) return null
   return (
     <Player
       key={client.key + message.roomId + ':' + message.id + ':' + message.clientId}
       client={client}
       message={message}
+      sequence={sequence}
       duration={message.voice.duration}
       file={message.voice.file}
     />
@@ -630,7 +632,13 @@ export function VoicePlayer({ client, message }: Remote) {
 }
 
 // Keep only the active clip in memory. Dropping its owner also invalidates a pending download.
-function Player({ client, message, duration, file }: Partial<Remote> & { duration: number; file?: File }) {
+function Player({
+  client,
+  message,
+  duration,
+  file,
+  sequence,
+}: Partial<Remote> & { duration: number; file?: File }) {
   const audio = useRef<HTMLAudioElement>(null)
   const owner = useRef<() => void>(undefined)
   const position = useRef(0)
@@ -721,9 +729,31 @@ function Player({ client, message, duration, file }: Partial<Remote> & { duratio
       if (owner.current === dispose) failed(error)
     }
   }
+  useLayoutEffect(() => {
+    const element = audio.current
+    if (!element || !sequence || !seenKey || !unheard || !message || message.id <= 0) return
+    queuedVoices.set(element, { key: seenKey, id: message.id, play: () => void toggle() })
+    return () => {
+      queuedVoices.delete(element)
+    }
+  })
   function ended() {
+    if (!owner.current || stopPlayback !== owner.current) return
     progress(0)
-    owner.current?.()
+    owner.current()
+    if (
+      !sequence ||
+      !seenKey ||
+      !message ||
+      background() ||
+      capturing ||
+      document.querySelector('dialog[open]')
+    )
+      return
+    const next = [...queuedVoices.values()]
+      .filter((v) => v.key === seenKey && v.id > message.id)
+      .sort((a, b) => a.id - b.id)[0]
+    next?.play()
   }
   const playing = state === 'playing'
   const label = playing ? '暂停' : state === 'loading' ? '取消加载' : message ? '播放语音' : '试听'

@@ -109,7 +109,13 @@ for (const { id, name } of items) {
   for (const match of text.matchAll(/\b(?:https?|wss?|ssh):\/\/([\w.-]+)/gi)) {
     if (!publicHosts.has(match[1].toLowerCase())) flag('unreviewed network destination')
   }
-  for (const [pattern, reason] of rules) if (pattern.test(text)) flag(reason)
+  // C# runtime field reads and null resets contain no stored credential.
+  // Match only whole statements. Quoted values and trailing text still go through the scanner.
+  const settings = name.endsWith('.cs')
+    ? text.replace(/^[ \t]*\w+Token[ \t]*=[ \t]*(?:null|Field\(args, "path"\));[ \t]*\r?$/gm, '')
+    : text
+  for (const [pattern, reason] of rules)
+    if (pattern.test(reason === 'private setting' ? settings : text)) flag(reason)
   // Windows uses four numeric version components in both the current and staged build.
   const addresses = /^clients\/windows\/(?:DuckyTwister\.Windows\.csproj|app\.net48\.manifest|installer\.nsi)$/.test(name)
     ? text.replace(/(?:<(?:AssemblyVersion|FileVersion)>|<assemblyIdentity version="|VIProductVersion "|VIAddVersionKey "FileVersion" ")\d+(?:\.\d+){3}(?=["<])/g, '')

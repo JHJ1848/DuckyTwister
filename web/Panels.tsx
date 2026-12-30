@@ -1,7 +1,7 @@
 import { LocalStoragePanel } from './LocalStoragePanel'
-import { vaultSupported } from './localVault'
 import { Help } from './Help'
 import { ResourcesViewer } from './ResourcesViewer'
+import { GlassControl } from './GlassControl'
 import { PrivacyPanel } from './Privacy'
 import { useSocial } from './Social'
 import { avatarDrag, surprise } from './Workspace'
@@ -161,15 +161,27 @@ export function Panels({ chat, panel, setPanel, prefs, logout, jump, showPhoto, 
   const close = () => setPanel()
   const back = () => setPanel('settings')
   if (panel === 'help') return <Help close={close} back={back} />
-  if (panel === 'storage' && vaultSupported)
-    return <LocalStoragePanel key={chat.client.key} account={chat.client.key} close={close} back={back} />
+  if (panel === 'storage')
+    return (
+      <LocalStoragePanel
+        key={chat.client.key}
+        account={chat.client.key}
+        close={close}
+        back={back}
+        onMigrated={() => {
+          // Reuse the foreground catch-up path, including message ID deduplication.
+          for (const listener of chat.listeners.current) listener({ type: 'ready' })
+        }}
+      />
+    )
   if (panel === 'privacy')
-    return <PrivacyPanel client={chat.client} close={close} back={back} account={() => setPanel('account')} />
+    return <PrivacyPanel jump={jump} rooms={chat.rooms} client={chat.client} close={close} back={back} account={() => setPanel('account')} />
   if (panel === 'appearance')
     return (
       <Dialog title="外观与交互" close={close} back={back}>
         <div className="panel-body">
           <Row icon={<Sun />} label="深色模式" checked={prefs.dark} onClick={prefs.theme} />
+          <GlassControl />
           <Row icon={<Volume2 />} label="操作音效" checked={prefs.effects} onClick={prefs.sounds} />
           <Row
             icon={<Info />}
@@ -276,9 +288,7 @@ export function Panels({ chat, panel, setPanel, prefs, logout, jump, showPhoto, 
                 <Row icon={<ShieldCheck />} label="隐私与数据" onClick={() => setPanel('privacy')} />
               </>
             )}
-            {vaultSupported && (
-              <Row icon={<HardDrive />} label="存储与数据" onClick={() => setPanel('storage')} />
-            )}
+            <Row icon={<HardDrive />} label="存储与数据" onClick={() => setPanel('storage')} />
             <Row label="外观与交互" icon={<Sun />} onClick={() => setPanel('appearance')} />
             <Row icon={<Settings2 />} label="通用设置" onClick={() => setPanel('general')} />
             <Row icon={<Bell />} label="消息提示音" onClick={prefs.alerts} checked={prefs.notifications} />

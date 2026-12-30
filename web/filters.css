@@ -1,0 +1,151 @@
+.shell .dialog.filter-dialog[open] {
+  position: fixed;
+  inset: var(--filter-top, 98px) min(var(--filter-right, 16px), max(10px, calc(100vw - 452px))) auto auto;
+  margin: 0;
+  width: min(442px, calc(100vw - 20px));
+  max-height: min(68vh, calc(var(--app-height) - var(--filter-top, 98px) - 12px));
+  border-radius: 18px;
+  background: var(--glass-float);
+  transform: none;
+  animation: none;
+}
+.filter-dialog::backdrop {
+  background: rgb(0 0 0 / 0.07);
+  backdrop-filter: none;
+}
+.shell .filter-dialog .dialog-header {
+  min-height: 44px;
+  padding: 4px 10px 4px 16px;
+  border-bottom: 1px solid var(--line);
+}
+.filter-dialog .dialog-header h2 {
+  font-size: 15px;
+}
+.filter-dialog .search-filters {
+  min-height: 0;
+  margin: 0;
+  padding: 0 3px;
+  overflow: auto;
+  overscroll-behavior: contain;
+  border: none;
+  border-radius: 0;
+  background: none;
+  box-shadow: none;
+}
+.filter-dialog .search-actions {
+  padding: 8px 12px;
+}
+.filter-dialog .search-chips {
+  margin: 6px 8px 0;
+}
+.filter-dialog footer {
+  flex: none;
+  border-top: 1px solid var(--line);
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 14px;
+}
+.filter-dialog footer button {
+  min-height: 36px;
+  padding: 4px 12px;
+  font-size: 13px;
+}
+.filter-dialog footer .text-btn {
+  margin-right: auto;
+  padding-left: 2px;
+}
+.filter-dialog .filter-month {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 10px;
+  font-size: 13px;
+}
+.filter-month select,
+.filter-dialog .resource-format input {
+  background: var(--input);
+  color: var(--text);
+  border: 1px solid var(--glass-edge);
+  border-radius: 8px;
+  min-height: 34px;
+  padding: 4px 6px;
+  font: inherit;
+}
+.filter-month button {
+  min-height: 34px;
+  padding-inline: 3px;
+}
+.filter-dialog .resource-format input:invalid {
+  border-color: var(--danger);
+}
+.filter-dialog :is(select, summary, input[type='date'], .resource-format input):focus-visible {
+  outline: 2px solid var(--mint);
+  outline-offset: 2px;
+}
+.filter-summary {
+  display: flex;
+  min-width: 0;
+  align-items: center;
+  gap: 8px;
+  flex: none;
+  color: var(--muted);
+  font-size: 12px;
+}
+.filter-summary .search-chips {
+  flex-wrap: nowrap;
+  overflow: auto;
+  max-height: none;
+  scrollbar-width: thin;
+}
+.filter-summary .search-chips button,
+.filter-summary .text-btn {
+  max-width: none;
+  white-space: nowrap;
+  min-height: 30px;
+  font-size: 12px;
+  flex: none;
+}
+.filter-summary output {
+  margin-left: auto;
+  white-space: nowrap;
+}
+.resources-dialog .filter-summary {
+  padding: 5px 18px;
+}
+.resource-tools-row .search-filter-button {
+  min-height: 36px;
+  padding: 4px 9px;
+  font-size: 13px;
+}
+.filter-mixed-photo .chat-photo {
+  height: 64px !important;
+  width: 98px !important;
+}
+.filter-mixed-photo .chat-photo img {
+  object-fit: contain;
+}
+@media (max-width: 759px) {
+  .shell .dialog.filter-dialog[open] {
+    inset: auto 0 max(0px, calc(100dvh - var(--app-height) - var(--app-y, 0px)));
+    max-height: min(77dvh, calc(var(--app-height) - 68px));
+    width: 100%;
+    border-radius: 20px 20px 0 0;
+    padding: 0 var(--right) var(--bottom) var(--left);
+  }
+  .filter-dialog footer button,
+  .filter-month button,
+  .filter-month select {
+    min-height: 40px;
+  }
+  .filter-dialog .search-date-range input {
+    min-width: 0;
+  }
+  .filter-dialog .search-sender-list {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .resources-dialog .filter-summary {
+    padding-inline: 12px;
+  }
+}

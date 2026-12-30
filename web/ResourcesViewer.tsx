@@ -52,6 +52,20 @@ export function ResourcesViewer({
   const user = profiles.get(message.user.id) || message.user
   const download = photoDownload(message)
 
+  useEffect(() => {
+    const reset = () => {
+      gestures.current.clear()
+      origin.current = undefined
+    }
+    window.addEventListener('blur', reset)
+    document.addEventListener('visibilitychange', reset)
+    return () => {
+      reset()
+      window.removeEventListener('blur', reset)
+      document.removeEventListener('visibilitychange', reset)
+    }
+  }, [message.id])
+
   function adjust(next: View) {
     const zoom = Math.max(1, Math.min(5, next.zoom))
     if (zoom === 1) return setView(normal)
@@ -175,6 +189,7 @@ export function ResourcesViewer({
           onPointerMove={move}
           onPointerUp={end}
           onPointerCancel={(event) => end(event, true)}
+          onLostPointerCapture={(event) => end(event, true)}
         >
           {failure ? (
             <button className="resource-image-retry" type="button" onClick={() => retry((n) => n + 1)}>

@@ -109,6 +109,7 @@ export interface Room {
   kind?: 'direct' | 'group' | 'plaza'
   role?: 'owner' | 'admin' | 'member'
   peer?: User
+  faces?: Pick<User, 'id' | 'avatar' | 'avatarVersion'>[]
   mutedUntil?: number | null
   pinned?: boolean
   pinOrder?: number
@@ -149,7 +150,15 @@ export type Query = {
   q?: string
   limit?: number
 }
-export type Page = { micro?: boolean; nextScore?: number; messages: Message[]; more: boolean; moreAfter?: boolean }
+export type Page = {
+  total?: number
+  previousScore?: number
+  micro?: boolean
+  nextScore?: number
+  messages: Message[]
+  more: boolean
+  moreAfter?: boolean
+}
 export type Attachment = { file: File; info: Photo }
 export type Post = {
   source?: { file: File; original: boolean; compact: boolean }
@@ -162,7 +171,7 @@ export type Post = {
   clientId: string
   text: string
   file?: Attachment
-  replyTo?: Quote
+  replyTo?: Pick<Quote, 'id'>
 }
 export type FeedbackItem = {
   id: number
@@ -356,6 +365,9 @@ export const cache = {
       for (const k of Object.keys(localStorage))
         if (k.startsWith('duckytwister:' + prefix)) localStorage.removeItem(k)
     } catch {}
+  },
+  isPrivate(account: string) {
+    return transientPrefix === account
   },
   privateSession(prefix = '') {
     transient.clear()

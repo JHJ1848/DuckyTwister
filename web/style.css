@@ -308,9 +308,13 @@ svg.lucide {
 .chat-heading {
   display: block;
   min-width: 0;
-  flex: 1;
+  flex: 0 1 auto;
   text-align: left;
   overflow: hidden;
+}
+.chat-drag {
+  align-self: stretch;
+  flex: 1 0 0;
 }
 .chat-heading h2 {
   font-size: 19px;
@@ -334,6 +338,7 @@ svg.lucide {
 }
 .head-tools {
   display: flex;
+  flex: none;
   align-items: center;
   gap: 6px;
 }

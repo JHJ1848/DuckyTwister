@@ -104,13 +104,45 @@ internal sealed partial class DuckyTwisterForm
                 Check(form.taskbar == null && attempts == 1, "must wait for new button");
                 Notify(TaskbarButtonCreated);
                 Check(form.taskbar != null && attempts == 2 && !IsWindowVisible(hwnd), "Explorer recovery");
+                if (initial == "real")
+                {
+                    // Real WinForms close/click ordering, isolated from the user's account and tray.
+                    var commands = new List<TrayMenu.Command>();
+                    var menu = form.trayMenu = new TrayMenu("zh-CN", 144, true, form.Icon, command =>
+                    {
+                        commands.Add(command);
+                        if (command == TrayMenu.Command.Quit) form.QueueTrayAction(command);
+                    }) { Opacity = 0, DropShadowEnabled = false };
+                    int closed = 0;
+                    menu.Closed += (_, _) => closed++;
+                    menu.RefreshState(false, false, false, false);
+                    var rows = menu.Items.OfType<ToolStripMenuItem>().ToArray();
+                    Check(rows.Length == 6 && rows.Count(item => item.Enabled) == 2, "signed-out actions");
+                    menu.RefreshState(true, true, true, false);
+                    Check(rows[1].Checked && !rows[2].Checked, "notification switches");
+                    foreach (var row in rows)
+                    {
+                        menu.OpenAt(new Point(1,1));
+                        Check(menu.ClientRectangle.Contains(row.Bounds), "clipped tray action");
+                        row.PerformClick();
+                        if (menu.Visible) menu.Close();
+                        Check(!menu.IsDisposed && !form.exitPending, "synchronous menu disposal or exit");
+                    }
+                    Check(closed == rows.Length && commands.SequenceEqual(Enum.GetValues(typeof(TrayMenu.Command)).Cast<TrayMenu.Command>()),
+                        "tray action ordering");
+                    await Task.Yield();
+                    Check(form.exitPending, "deferred tray exit was not requested");
+                    form.HandleTrayCommand("{\"action\":\"readyToExit\"}");
+                    Check(menu.IsDisposed && form.IsDisposed, "menu lifetime must follow the window");
+                    Console.WriteLine("Tray: 6 open/close cycles, logout action and deferred quit passed");
+                }
                 Console.WriteLine(initial + ": local WebView started, non-quiet, 20 updates, privacy clear, one activation per Explorer, recovered");
                 result = 0;
             }
             catch(Exception ex) { Console.Error.WriteLine(ex.ToString()); }
             finally
             {
-                setState.Invoke(form,new object[] { 2,false });
+                if (!form.IsDisposed) setState.Invoke(form,new object[] { 2,false });
                 form.Dispose();
                 if(form.taskbar != null) result=1;
                 Application.ExitThread();

@@ -1,0 +1,149 @@
+/* Tint only surfaces. Text, avatars and media retain their own opacity. */
+:root[data-glass] .shell {
+  --neutral-rgb: 255, 255, 255;
+  --shade-rgb: 221, 221, 221;
+  --own-rgb: 203, 203, 203;
+  --chat-rgb: 255, 255, 255;
+}
+:root[data-glass][data-theme='dark'] .shell {
+  --neutral-rgb: 43, 43, 43;
+  --shade-rgb: 30, 30, 30;
+  --own-rgb: 83, 83, 83;
+  --chat-rgb: 23, 23, 23;
+}
+@supports (backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px)) {
+  @media not all and (forced-colors: active) {
+    :root[data-glass]:not([data-glass-solid]) .shell {
+      --frost: rgba(var(--neutral-rgb), calc(1 - 0.74 * var(--glass-strength)));
+      --smoke: rgba(var(--shade-rgb), calc(1 - 0.62 * var(--glass-strength)));
+      --glass-rail: linear-gradient(158deg, var(--frost), var(--smoke));
+      --glass-bar: linear-gradient(117deg, var(--frost), var(--smoke));
+      --glass-clear: linear-gradient(150deg, var(--frost), var(--smoke));
+      --glass-chip: linear-gradient(140deg, var(--frost), var(--smoke));
+      --glass-bubble: rgba(var(--shade-rgb), calc(1 - 0.69 * var(--glass-strength)));
+      --glass-own: rgba(var(--own-rgb), calc(1 - 0.58 * var(--glass-strength)));
+      --glass-float-translucent: linear-gradient(
+        150deg,
+        rgba(var(--neutral-rgb), calc(1 - 0.52 * var(--glass-strength))),
+        rgba(var(--shade-rgb), calc(1 - 0.43 * var(--glass-strength)))
+      );
+    }
+    :root[data-glass]:not([data-glass-solid]) .shell .conversation {
+      background: rgba(var(--chat-rgb), calc(1 - 0.35 * var(--glass-strength)));
+    }
+  }
+}
+:root[data-glass-solid] .shell :is(.chat-header, .composer, .dialog:not(.lightbox), .message-menu, .emoji-pop) {
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+}
+:root[data-glass-solid] .shell :is(.dialog:not(.lightbox), .message-menu, .emoji-pop) {
+  background: var(--glass-float);
+}
+:root[data-glass-solid] .shell .roster {
+  background: var(--glass-solid-rail);
+}
+:root[data-glass-solid] .shell :is(.chat-header, .club-brand, .roster footer) {
+  background: var(--glass-solid-bar);
+}
+:root[data-glass-solid] .shell .composer {
+  background: var(--glass-solid-clear);
+}
+.glass-control {
+  display: grid;
+  gap: 6px;
+  margin: 6px 0 12px;
+  padding: 15px;
+  border-radius: 18px;
+  border: 1px solid var(--glass-edge);
+  background: var(--glass-chip);
+}
+.glass-control label,
+.glass-scale,
+.glass-actions {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.glass-control output {
+  font-variant-numeric: tabular-nums;
+  font-weight: 600;
+}
+.glass-scale,
+.glass-control small {
+  color: var(--muted);
+  font-size: 12px;
+}
+.glass-control input[type='range'] {
+  appearance: auto;
+  width: 100%;
+  height: 30px;
+  margin: 0;
+  cursor: pointer;
+  accent-color: var(--strong);
+  background: transparent;
+  padding: 0;
+  box-shadow: none;
+}
+.glass-actions {
+  margin-top: 6px;
+  flex-wrap: wrap;
+}
+.glass-actions button {
+  font-size: 13px;
+  min-height: 36px;
+  padding: 0 12px;
+  border-radius: 12px;
+  color: var(--text);
+  background: var(--hover);
+}
+.glass-actions button:first-child {
+  margin-right: auto;
+  background: transparent;
+  padding: 0;
+}
+.glass-actions button:last-child {
+  background: var(--strong);
+  color: var(--bg);
+}
+.glass-actions button:disabled {
+  opacity: 0.48;
+}
+.my-message-link {
+  text-align: left;
+  display: grid;
+  min-width: 0;
+  max-width: 100%;
+  color: inherit;
+  word-break: break-word;
+  overflow-wrap: anywhere;
+}
+.my-message-link:hover strong {
+  text-decoration: underline;
+}
+
+@supports (backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px)) {
+  @media (prefers-reduced-transparency: reduce) {
+    :root[data-glass]:not([data-glass-solid]) .shell .roster {
+      background: var(--glass-rail);
+    }
+    :root[data-glass]:not([data-glass-solid]) .shell :is(.chat-header, .club-brand, .roster footer) {
+      background: var(--glass-bar);
+    }
+    :root[data-glass]:not([data-glass-solid]) .shell .composer {
+      background: var(--glass-clear);
+    }
+    :root[data-glass]:not([data-glass-solid]) .shell .message:not(.mine) :is(.bubble, .quoted) {
+      background: var(--glass-bubble);
+    }
+    :root[data-glass]:not([data-glass-solid]) .shell .mine :is(.bubble, .quoted) {
+      background: var(--glass-own);
+    }
+    :root[data-glass]:not([data-glass-solid]) .shell :is(.dialog:not(.lightbox), .message-menu, .emoji-pop) {
+      background: var(--glass-float-translucent);
+      backdrop-filter: blur(18px);
+      -webkit-backdrop-filter: blur(18px);
+    }
+  }
+}

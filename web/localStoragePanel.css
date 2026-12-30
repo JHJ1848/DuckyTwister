@@ -184,3 +184,32 @@
     min-width: 132px;
   }
 }
+
+.vault-panel .vault-location .vault-heading {
+  margin-bottom: 0;
+}
+.vault-path {
+  display: grid;
+  gap: 6px;
+  font-size: 13px;
+}
+.vault-path input {
+  width: 100%;
+  min-width: 0;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  padding: 10px;
+  background: var(--input);
+  color: var(--text);
+}
+.vault-recovery p {
+  max-width: min(380px, 85vw);
+  line-height: 1.6;
+  overflow-wrap: anywhere;
+}
+.vault-status > div {
+  flex-wrap: wrap;
+}
+.vault-status > div span {
+  min-width: min(145px, 100%);
+}

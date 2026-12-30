@@ -374,7 +374,9 @@ export function StickerPanel({ chat, insert, send, initialMine }: Props) {
             title="拖动或按左右方向键排序"
             className="sort-handle"
             aria-keyshortcuts="ArrowLeft ArrowRight"
-            onClick={() => select([item.id])}
+            onClick={(event) => {
+              if (!event.detail || !event.currentTarget.dataset.suppressClick) select([item.id])
+            }}
             onPointerDown={(e) => dragHandle(e, index)}
             onKeyDown={(e) => {
               if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') return

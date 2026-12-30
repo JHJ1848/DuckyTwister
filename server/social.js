@@ -109,6 +109,14 @@ export function createSocial(store) {
       roomId,
       uid,
     ) || { version: 0, pinOrder: 0, hidden: 0, dnd: 0 }
+  function groupCover(roomId) {
+    if (!sql('SELECT 1 FROM social_auto_cover WHERE room_id=?').get(roomId)) return {}
+    // Insertion order survives role and presence changes. Rejoining inserts a new row.
+    const faces = sql(
+      'SELECT u.id,u.avatar,u.avatar_version avatarVersion FROM social_members m JOIN users u ON u.id=m.user_id WHERE m.room_id=? AND u.deleted=0 ORDER BY m.rowid LIMIT 9',
+    ).all(roomId)
+    return { faces }
+  }
   function describe(roomId, uid) {
     const member = access(roomId, uid)
     const p = preference(roomId, uid)
@@ -125,6 +133,7 @@ export function createSocial(store) {
     if (member.kind === 'group')
       return {
         ...info,
+        ...groupCover(roomId),
         ...sql('SELECT intro,announcement,history FROM social_rooms WHERE room_id=?').get(roomId),
       }
     return info
@@ -264,7 +273,7 @@ export function createSocial(store) {
           'SELECT id,action,actor userId,target targetId,created createdAt FROM social_audit WHERE room_id=? ORDER BY id DESC LIMIT 100',
         ).all(roomId)
       : []
-    return { ...detail, role, members, invites, reports, audit }
+    return { ...detail, ...groupCover(roomId), role, members, invites, reports, audit }
   }
   function expireRequests() {
     const expired = sql(
@@ -571,6 +580,13 @@ export function createSocial(store) {
   async function route({ method, path, uid, readJson, rate, searchParams: p = new URLSearchParams() }) {
     if (method === 'GET') {
       if (path === '/api/social') return snapshot(uid, p)
+      if (path === '/api/social/creation') {
+        const id = p.get('clientId')
+        validateClientId(id)
+        const row = sql('SELECT result FROM social_receipts WHERE user_id=? AND client_id=?').get(uid, id)
+        const receipt = row && JSON.parse(row.result)
+        return receipt?.createdGroup ? { ...receipt, replay: true } : { ok: false }
+      }
       if (path === '/api/social/search') return search(uid, p)
       if (path === '/api/social/profile') return profile(uid, numberId(p.get('userId')))
       if (path === '/api/social/group') return group(uid, numberId(p.get('roomId')))
@@ -619,13 +635,20 @@ export function createSocial(store) {
       return result
     })
   }
-  function invite(uid, room, users) {
+  function invite(uid, room, users, partial = false) {
     check(Array.isArray(users) && users.length <= 50, '一次最多邀请 50 人')
     const people = []
+    let failed = 0
     for (const id of new Set(users.map(numberId))) {
       if (sql('SELECT 1 FROM social_members WHERE room_id=? AND user_id=?').get(room, id)) continue
-      eligible(uid, id)
-      requireRole(friends(uid, id))
+      if (partial && (!friends(uid, id) || !together(uid, id) || !participant(id, uid))) {
+        failed++
+        continue
+      }
+      if (!partial) {
+        eligible(uid, id)
+        requireRole(friends(uid, id))
+      }
       if (
         sql("SELECT 1 FROM social_requests WHERE room_id=? AND recipient=? AND status='pending'").get(room, id)
       )
@@ -638,24 +661,33 @@ export function createSocial(store) {
       audit(room, uid, 'invite', id)
     }
     touch(people, 'groups')
+    return { invited: people.length, failed }
   }
   function changeGroup(uid, b) {
     const op = b.action
     if (op === 'createGroup') {
       const history = b.history ?? 'since'
       check(history === 'since' || history === 'all')
-      const roomId = createRoom(uid, label(b.name, 1, 40, '请填写群名称'), choice(b.cover ?? 0, 9))
+      const start = performance.now()
+      const fallback = b.name == null || (typeof b.name === 'string' && !b.name.trim())
+      const name = fallback ? (participant(uid)?.name || '我') + '的群聊' : b.name
+      const roomId = createRoom(uid, label(name, 1, 40, '请填写群名称'), choice(b.cover ?? 0, 9))
       sql("INSERT INTO social_rooms(room_id,kind,intro,announcement,history) VALUES(?,'group',?,?,?)").run(
         roomId,
         str(b.intro ?? '', 240),
         str(b.announcement ?? '', 800),
         history,
       )
+      if (b.autoCover === undefined ? b.cover == null : bool(b.autoCover))
+        sql('INSERT INTO social_auto_cover VALUES(?)').run(roomId)
       join(roomId, uid, 'owner')
       audit(roomId, uid, op)
-      invite(uid, roomId, b.userIds ?? [])
+      const ready = performance.now()
+      const invitations = invite(uid, roomId, b.userIds ?? [], true)
+      check(!invitations.failed || invitations.invited, '暂无可邀请的好友', 409, 'NO_ELIGIBLE_FRIENDS')
       touch([uid], 'groups')
-      return { roomId, version: 1 }
+      const timing = { createMs: ready - start, inviteMs: performance.now() - ready }
+      return { createdGroup: true, roomId, version: 1, ...invitations, timing }
     }
     if (op === 'answerInvite' || op === 'cancelInvite') {
       const item = sql('SELECT * FROM social_requests WHERE id=? AND room_id IS NOT NULL').get(numberId(b.id))
@@ -719,6 +751,11 @@ export function createSocial(store) {
           break
         case 'editGroup': {
           check(b.history === undefined || b.history === current.history, '建群后不能更改历史范围')
+          if (b.autoCover !== undefined || b.cover !== undefined) {
+            if (b.autoCover !== undefined && bool(b.autoCover))
+              sql('INSERT OR IGNORE INTO social_auto_cover VALUES(?)').run(room)
+            else sql('DELETE FROM social_auto_cover WHERE room_id=?').run(room)
+          }
           sql('UPDATE rooms SET name=?,cover=? WHERE id=?').run(
             label(b.name ?? current.name, 1, 40, '请填写群名称'),
             choice(b.cover ?? current.cover, 9),

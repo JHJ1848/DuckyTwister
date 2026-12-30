@@ -185,6 +185,38 @@ test('T10 群成员与邀请权限、历史界限和退群即时撤权', async t
   assert.ok(!joined.events.some(e => e.message?.id === secret.id))
 })
 
+test('T45–47 建群回执隔离、重复提交、邀请结果和默认群头像', async t => {
+  const { api, run, direct, friends } = await sandbox(t)
+  const chat = await direct(1, 2)
+  await friends(1, 3)
+  const body = { action: 'createGroup', clientId: randomUUID(), name: '  ', userIds: [1, 2, 3, 3, 4] }
+  const [a, b] = await Promise.all([api(1, '/social', body), api(1, '/social', body)])
+  const { roomId } = a
+  assert.equal(roomId, b.roomId)
+  assert.equal(a.invited, 2)
+  assert.equal(a.failed, 1)
+  const receipt = '/social/creation?clientId=' + body.clientId
+  assert.equal((await api(1, receipt)).roomId, roomId)
+  assert.equal((await api(2, receipt)).ok, false)
+  await api(1, '/social', { ...body, name: '其他' }, 409)
+  assert.equal((await api(1, room(chat))).room.kind, 'direct')
+  const group = () => api(1, '/social/group?roomId=' + roomId)
+  const faces = async () => (await group()).faces.map(x => x.id)
+  assert.equal((await group()).name, '成员1的群聊')
+  assert.deepEqual(await faces(), [1])
+  for (const uid of [3, 2]) {
+    const invite = (await api(uid, '/social')).invites.find(i => i.roomId === roomId)
+    await run(uid, 'answerInvite', { id: invite.id, accept: true })
+  }
+  assert.deepEqual(await faces(), [1, 3, 2])
+  await run(3, 'leave', { roomId })
+  assert.deepEqual(await faces(), [1, 2])
+  await run(1, 'editGroup', { roomId, version: (await group()).version, cover: 0 })
+  assert.equal((await group()).faces, undefined)
+  await run(1, 'editGroup', { roomId, version: (await group()).version, autoCover: true })
+  assert.deepEqual(await faces(), [1, 2])
+})
+
 test('T11 十人输入、同账号多端聚合、切换和断线清除', async t => {
   const { device, direct, plaza } = await sandbox(t)
   const target = await direct(1, 2)
@@ -384,4 +416,40 @@ test('T33 动态表情上传只生成一张静态微缩图', async t => {
   const { message } = await api(1, messages(plaza), post('', { stickerId: String(sticker.id) }))
   const response = await api(2, messages(plaza) + '/' + message.id + '/image?size=micro')
   assert.deepEqual(new Uint8Array(response), preview)
+})
+
+test('T48 关键词、离散日期、多类型和成员的交集，计数与月份前后游标', async t => {
+  const { api, db, plaza } = await sandbox(t)
+  const stamp = (month, day) => new Date(2025, month - 1, day).getTime()
+  const send = async (sender, text, time, image = false) => {
+    const { message } = await api(sender, messages(plaza), post(text, image ? { image: await picture() } : {}))
+    db.prepare('UPDATE messages SET created_at=? WHERE id=?').run(time, message.id)
+    return message.id
+  }
+  const a = await send(1, '车站 https://example.org/a', stamp(1, 31))
+  const b = await send(2, '海边车站', stamp(2, 1) - 1, true)
+  await send(1, '车站 https://example.org/b', stamp(2, 1))
+  await send(3, '车站 https://example.org/c', stamp(3, 1))
+  await send(1, '车站', stamp(3, 1))
+  await send(1, '其他 https://example.org', stamp(3, 1))
+  const c = await send(2, '车站 https://example.org/d', stamp(3, 2), true)
+  const path = room(plaza) + '/search'
+  const filters = { q: '车站', count: true, limit: 1, senders: [1, 2], types: ['image', 'link'],
+    ranges: [[stamp(1, 31), stamp(2, 1)], [stamp(3, 1), stamp(3, 3)]] }
+  const find = options => api(1, path, { ...filters, ...options })
+  const first = await find()
+  assert.equal(first.total, 3)
+  assert.equal(first.messages[0].id, c)
+  assert.equal((await find({ before: c })).messages[0].id, b)
+  assert.equal((await find({ before: b })).more, false)
+  assert.equal((await find({ cutoff: a })).total, 2)
+  const seek = await find({ seek: [stamp(1, 1), stamp(2, 1)] })
+  assert.equal(seek.total, 3)
+  assert.equal(seek.messages[0].id, b)
+  assert.equal(seek.moreAfter, true)
+  assert.equal((await find({ after: b })).messages[0].id, c)
+  assert.equal((await find({ order: 'oldest', after: b })).messages[0].id, a)
+  assert.deepEqual((await find({ order: 'relevance', after: b, limit: 2 })).messages.map(m => m.id), [c, a])
+  assert.deepEqual((await find({ seek: [stamp(2, 1), stamp(3, 1)] })).messages, [])
+  await api(1, path, { ...filters, seek: [1, 1] }, 400)
 })

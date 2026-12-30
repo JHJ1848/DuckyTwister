@@ -155,6 +155,13 @@ export function ResizeGrip() {
   const [width, resize] = useState(() => cache.get<number>('rail-width', 0))
   const [drag, setDrag] = useState(false)
   const base = useRef(0)
+  const pointer = useRef<number | null>(null)
+  const interrupt = (e: React.PointerEvent) => {
+    if (pointer.current !== e.pointerId) return
+    pointer.current = null
+    resize(base.current)
+    setDrag(false)
+  }
   const limit = (n: number) => Math.max(224, Math.min(n, Math.min(425, innerWidth - 500)))
   useEffect(() => {
     const root = document.documentElement
@@ -163,6 +170,7 @@ export function ResizeGrip() {
     if (!drag) cache.set('rail-width', width)
     if (!drag) return
     const cancel = () => {
+      pointer.current = null
       resize(base.current)
       setDrag(false)
     }
@@ -187,20 +195,23 @@ export function ResizeGrip() {
       aria-valuemin={224}
       aria-valuemax={425}
       onPointerDown={(e) => {
-        if (e.button === 0) {
+        if (e.button === 0 && e.isPrimary) {
           base.current = width
+          pointer.current = e.pointerId
           e.currentTarget.setPointerCapture(e.pointerId)
           setDrag(true)
         }
       }}
       onPointerMove={(e) => {
-        if (drag) resize(limit(e.clientX))
+        if (pointer.current === e.pointerId) resize(limit(e.clientX))
       }}
-      onPointerUp={() => setDrag(false)}
-      onPointerCancel={() => {
-        resize(base.current)
+      onPointerUp={(e) => {
+        if (pointer.current !== e.pointerId) return
+        pointer.current = null
         setDrag(false)
       }}
+      onPointerCancel={interrupt}
+      onLostPointerCapture={interrupt}
       onDoubleClick={() => resize(0)}
       onKeyDown={(e) => {
         if (e.key === 'Enter') resize(0)

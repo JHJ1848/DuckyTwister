@@ -1,20 +1,9 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
-import {
-  Bookmark,
-  CalendarDays,
-  Check,
-  File,
-  FolderOpen,
-  Images,
-  Link2,
-  LocateFixed,
-  Mic,
-  SlidersHorizontal,
-} from 'lucide-react'
+import { Bookmark, Check, File, FolderOpen, Images, Link2, LocateFixed, Mic } from 'lucide-react'
 import { getLocale, number, t } from './i18n'
-import { errorText, type Client, type Incoming, type Member, type Message, type Query } from './model'
+import { errorText, type Client, type Incoming, type Message, type Query } from './model'
 import type { Rooms } from './useRooms'
-import { Avatar, Dialog, Empty, IconButton, SearchField, Spinner } from './ui'
+import { Avatar, Dialog, Empty, IconButton, PhotoView, Spinner } from './ui'
 import { LinkText } from './links'
 import { VoicePlayer } from './Voice'
 import { FileCard, cancelFileDownloads, downloadFile, photoDownload } from './FileCard'
@@ -22,6 +11,16 @@ import { ResourceTimeline, type ResourceKind } from './ResourceTimeline'
 import { ResourcesViewer } from './ResourcesViewer'
 import { AlbumTile } from './albumTile'
 import './resources.css'
+import {
+  FilterBar,
+  FilterSummary,
+  initial,
+  mergeRanges,
+  fileExtensions,
+  useMonthNavigation,
+  type Criteria as Filters,
+  type WindowData,
+} from './Filters'
 
 const tabs = [
   { id: 'image', label: '相册', icon: Images },
@@ -29,30 +28,10 @@ const tabs = [
   { id: 'link', label: '链接', icon: Link2 },
   { id: 'voice', label: '语音', icon: Mic },
 ] as const
-const fileGroups = [
-  { label: '文档', extensions: ['pdf', 'doc', 'docx', 'txt', 'md', 'rtf', 'odt', 'ppt', 'pptx'] },
-  { label: '表格', extensions: ['xlsx', 'xls', 'ods', 'csv', 'tsv'] },
-  { label: '压缩包', extensions: ['zip', 'rar', '7z', 'tar', 'gz', 'bz2', 'xz'] },
-  { label: '音视频文件', extensions: ['mp3', 'wav', 'm4a', 'ogg', 'mp4', 'mov', 'avi', 'mkv'] },
-] as const
-type Filters = { month: string; days?: number; senders: number[]; formats: number[]; extension: string }
-type Range = [number, number]
-type Feed = { micro?: boolean; messages: Message[]; before?: number; latest: number }
-const initial: Filters = { month: '', senders: [], formats: [], extension: '' }
+type Feed = WindowData & { micro?: boolean; latest: number }
+const sessionFilters = new WeakMap<Client, Map<string, { kind: ResourceKind; filters: Filters }>>()
 const empty: Feed = { messages: [], latest: 0 }
 const sessionFeeds = new WeakMap<Client, Map<string, Feed>>()
-
-function dateRange(filters: Filters): Range | undefined {
-  if (/^\d{4}-(0[1-9]|1[0-2])$/.test(filters.month)) {
-    const [year, month] = filters.month.split('-').map(Number)
-    return [new Date(year, month - 1, 1).getTime(), new Date(year, month, 1).getTime()]
-  }
-  if (filters.days) {
-    const end = new Date()
-    const start = new Date(end.getFullYear(), end.getMonth(), end.getDate() - filters.days + 1)
-    return [start.getTime(), new Date(end.getFullYear(), end.getMonth(), end.getDate() + 1).getTime()]
-  }
-}
 
 function kindIs(message: Message, kind: ResourceKind) {
   if (message.recalled) return false
@@ -62,27 +41,24 @@ function kindIs(message: Message, kind: ResourceKind) {
   return /(?:https?:\/\/|www\.)/i.test(message.text)
 }
 
-function fileExtensions(filters: Filters) {
-  const typed = filters.extension.trim().replace(/^\./, '').toLowerCase()
-  return [
-    ...new Set([
-      ...filters.formats.flatMap((i) => fileGroups[i].extensions),
-      ...(/^[a-z0-9]{1,12}$/.test(typed) ? [typed] : []),
-    ]),
-  ]
+function resourceTypes(kind: ResourceKind, filters: Filters): ResourceKind[] {
+  return filters.types.length ? (filters.types as ResourceKind[]) : [kind]
 }
 
-function historyOptions(kind: ResourceKind, filters: Filters, advanced: boolean): Query {
+function historyOptions(kind: ResourceKind, filters: Filters, advanced: boolean, cutoff: number): Query {
   if (!advanced) return { images: 1, limit: 48 }
-  const range = dateRange(filters)
-  const extensions = kind === 'file' ? fileExtensions(filters) : []
+  const types = resourceTypes(kind, filters)
+  const extensions = types.includes('file') ? fileExtensions(filters) : []
   return {
     limit: 48,
+    q: filters.q.trim(),
     filters: JSON.stringify({
+      count: true,
+      cutoff,
       order: 'newest',
-      types: [kind],
-      senders: filters.senders,
-      ranges: range ? [range] : undefined,
+      types,
+      senders: filters.senders.map((sender) => sender.id),
+      ranges: mergeRanges(filters.dates),
       extensions: extensions.length ? extensions : undefined,
     }),
   }
@@ -92,7 +68,10 @@ function useResources(chat: Rooms, kind: ResourceKind, filters: Filters) {
   const { client, active, revision, listeners } = chat
   const room = active?.id
   const advanced = client.imV2 || client.imV4 || false
-  const params = useMemo(() => historyOptions(kind, filters, advanced), [kind, filters, advanced])
+  const params = useMemo(
+    () => historyOptions(kind, filters, advanced, chat.localCutoff),
+    [kind, filters, advanced, chat.localCutoff],
+  )
   const unavailable = kind === 'file' && !client.imV4
   const key = JSON.stringify([client.key, room, active?.floor, revision, chat.localCutoff, params, unavailable])
   const [feed, setFeed] = useState<{ key: string; value: Feed }>()
@@ -131,8 +110,13 @@ function useResources(chat: Rooms, kind: ResourceKind, filters: Filters) {
         ? current.current.messages
         : current.current.messages.filter((message) => message.id > requestLatest)
       const seen = new Set(loaded.map((message) => message.id))
-      const appended = ordered.filter((message) => kindIs(message, kind) && !seen.has(message.id))
+      const appended = ordered.filter(
+        (message) =>
+          resourceTypes(kind, filters).some((type) => kindIs(message, type)) && !seen.has(message.id),
+      )
       const value = {
+        ...(before ? current.current : {}),
+        total: before ? current.current.total : page.total,
         micro: page.micro === true,
         messages: [...loaded, ...appended],
         before: page.more ? ordered.at(-1)?.id : undefined,
@@ -171,25 +155,47 @@ function useResources(chat: Rooms, kind: ResourceKind, filters: Filters) {
         remembered.clear()
         store({
           ...current.current,
+          total: current.current.total === undefined ? undefined : Math.max(0, current.current.total - 1),
           messages: current.current.messages.filter((m) => m.id !== event.message.id),
         })
         cancelFileDownloads(client, [event.message.id])
       }
-      if (event.type !== 'message' || event.message.roomId !== room || !kindIs(event.message, kind)) return
+      if (event.type !== 'message' || event.message.roomId !== room || event.message.id <= chat.localCutoff)
+        return
       const message = event.message
-      const range = dateRange(filters)
-      if (range && (message.createdAt < range[0] || message.createdAt >= range[1])) return
-      if (filters.senders.length && !filters.senders.includes(message.user.id)) return
-      const extensions = kind === 'file' ? fileExtensions(filters) : []
+      const ranges = mergeRanges(filters.dates)
       if (
-        extensions.length &&
-        !extensions.includes(message.document?.name.split('.').at(-1)?.toLowerCase() || '')
+        ranges.length &&
+        !ranges.some(([start, end]) => message.createdAt >= start && message.createdAt < end)
+      )
+        return
+      if (filters.senders.length && !filters.senders.some((sender) => sender.id === message.user.id)) return
+      const extensions = fileExtensions(filters)
+      if (
+        !resourceTypes(kind, filters).some(
+          (type) =>
+            kindIs(message, type) &&
+            (type !== 'file' ||
+              !extensions.length ||
+              extensions.includes(message.document?.name.split('.').at(-1)?.toLowerCase() || '')),
+        )
+      )
+        return
+      const text = (message.text + '\n' + (message.document?.name ?? '')).toLowerCase()
+      if (
+        filters.q.trim() &&
+        !filters.q
+          .trim()
+          .toLowerCase()
+          .split(/\s+/u)
+          .some((term) => text.includes(term))
       )
         return
       if (current.current.messages.some((entry) => entry.id === message.id)) return
       store({
         ...current.current,
-        messages: [message, ...current.current.messages],
+        total: current.current.total === undefined ? undefined : current.current.total + 1,
+        messages: current.current.after ? current.current.messages : [message, ...current.current.messages],
         latest: Math.max(latest.current, message.id),
       })
     }
@@ -198,7 +204,7 @@ function useResources(chat: Rooms, kind: ResourceKind, filters: Filters) {
     if (!cached || cached.latest !== latest.current || retry) {
       const controller = new AbortController()
       wait(key)
-      timer = window.setTimeout(() => void load(controller), filters.extension ? 250 : 0)
+      timer = window.setTimeout(() => void load(controller), filters.q ? 250 : 0)
     } else wait('')
     return () => {
       clearTimeout(timer)
@@ -208,18 +214,31 @@ function useResources(chat: Rooms, kind: ResourceKind, filters: Filters) {
     }
   }, [key, client, listeners, remembered, retry])
 
-  const currentFeed = feed?.key === key ? feed.value : empty
+  const cachedFeed = feed?.key === key ? feed.value : remembered.get(key)
+  const currentFeed = cachedFeed ?? empty
   const errorTextValue = error?.key === key ? error.text : ''
   const messages = useMemo(
     () => currentFeed.messages.filter((item) => item.id > chat.localCutoff && !chat.recalled.has(item.id)),
     [currentFeed.messages, chat.recalled, chat.localCutoff],
   )
+  const navigation = useMonthNavigation(chat, key, params, currentFeed, (page, data) => {
+    store({ ...data, micro: page.micro === true, latest: latest.current })
+  })
   function next() {
-    if (pending.current || !currentFeed.before) return
+    if (navigation.busy || pending.current || !currentFeed.before) return
     return load(new AbortController(), currentFeed.before)
   }
   return {
     key,
+    navigation,
+    data: cachedFeed && {
+      ...cachedFeed,
+      messages,
+      total:
+        cachedFeed.total === undefined
+          ? undefined
+          : Math.max(0, cachedFeed.total - (cachedFeed.messages.length - messages.length)),
+    },
     messages,
     micro: currentFeed.micro === true,
     unavailable,
@@ -229,180 +248,6 @@ function useResources(chat: Rooms, kind: ResourceKind, filters: Filters) {
     next,
     retry: () => (currentFeed.before ? void next() : refresh((n) => n + 1)),
   }
-}
-
-function SenderFilter({
-  chat,
-  ids,
-  change,
-}: {
-  chat: Rooms
-  ids: number[]
-  change: (value: number[]) => void
-}) {
-  const [open, toggle] = useState(false)
-  const [q, search] = useState('')
-  const [list, setList] = useState<Member[]>([])
-  const [cursor, after] = useState<number>()
-  const [more, setMore] = useState(false)
-  const [loading, wait] = useState(false)
-  const [error, fail] = useState('')
-  const [attempt, retry] = useState(0)
-  const room = chat.active?.id
-  useEffect(() => {
-    if (!open || !room) return
-    const controller = new AbortController()
-    wait(true)
-    fail('')
-    const timer = setTimeout(
-      async () => {
-        try {
-          const people = await chat.client.members(room, q.trim(), cursor, controller.signal)
-          if (controller.signal.aborted) return
-          setMore(people.length === 40)
-          setList((existing) =>
-            cursor
-              ? [...new Map([...existing, ...people].map((person) => [person.id, person])).values()]
-              : people,
-          )
-        } catch (reason) {
-          if (!controller.signal.aborted) fail(errorText(reason))
-        } finally {
-          if (!controller.signal.aborted) wait(false)
-        }
-      },
-      q ? 220 : 0,
-    )
-    return () => {
-      controller.abort()
-      clearTimeout(timer)
-    }
-  }, [open, room, q, cursor, attempt, chat.client])
-  return (
-    <details className="resource-sender" onToggle={(event) => toggle(event.currentTarget.open)}>
-      <summary>
-        {t('发送用户')}
-        {ids.length > 0 && ` (${number(ids.length)})`}
-      </summary>
-      <SearchField
-        placeholder={t('搜索昵称（含离线成员）')}
-        value={q}
-        change={(value) => {
-          search(value)
-          after(undefined)
-          setList([])
-        }}
-      />
-      <div className="resource-sender-authors">
-        {[chat.me, ...list.filter((person) => person.id !== chat.me.id)].map((person) => {
-          const selected = ids.includes(person.id)
-          return (
-            <button
-              type="button"
-              key={person.id}
-              aria-pressed={selected}
-              onClick={() => change(selected ? ids.filter((id) => id !== person.id) : [...ids, person.id])}
-            >
-              <Avatar user={person} size={23} />
-              <span>{person.id === chat.me.id ? t('自己') : person.name}</span>
-            </button>
-          )
-        })}
-      </div>
-      {error ? (
-        <p role="alert">
-          {error}{' '}
-          <button type="button" className="text-btn" onClick={() => retry((n) => n + 1)}>
-            {t('重试')}
-          </button>
-        </p>
-      ) : loading ? (
-        <Spinner />
-      ) : (
-        more && (
-          <button type="button" className="text-btn" onClick={() => after(list.at(-1)?.id)}>
-            {t('更多成员')}
-          </button>
-        )
-      )}
-    </details>
-  )
-}
-
-function FiltersView({
-  chat,
-  kind,
-  value,
-  change,
-}: {
-  chat: Rooms
-  kind: ResourceKind
-  value: Filters
-  change: (value: Filters) => void
-}) {
-  return (
-    <div className="resource-filters" id="resource-filters">
-      <div className="resource-time-filters">
-        <label>
-          {t('时间')}
-          <select
-            value={value.days || ''}
-            onChange={(event) => change({ ...value, days: +event.target.value || undefined, month: '' })}
-          >
-            <option value="">{t('全部时间')}</option>
-            <option value="7">{t('最近 7 天')}</option>
-            <option value="30">{t('最近 30 天')}</option>
-          </select>
-        </label>
-        <label>
-          {t('跳转月份')}
-          <input
-            type="month"
-            placeholder="YYYY-MM"
-            value={value.month}
-            onChange={(event) => change({ ...value, month: event.target.value, days: undefined })}
-          />
-        </label>
-      </div>
-      {kind === 'file' && (
-        <fieldset className="resource-format">
-          <legend>{t('文件类型')}</legend>
-          <div>
-            {fileGroups.map((item, index) => (
-              <button
-                type="button"
-                key={item.label}
-                aria-pressed={value.formats.includes(index)}
-                onClick={() =>
-                  change({
-                    ...value,
-                    formats: value.formats.includes(index)
-                      ? value.formats.filter((id) => id !== index)
-                      : [...value.formats, index],
-                  })
-                }
-              >
-                {t(item.label)}
-              </button>
-            ))}
-          </div>
-          <label>
-            {t('文件扩展名')}
-            <input
-              value={value.extension}
-              maxLength={13}
-              placeholder=".ext"
-              onChange={(event) => change({ ...value, extension: event.target.value })}
-            />
-          </label>
-        </fieldset>
-      )}
-      <SenderFilter chat={chat} ids={value.senders} change={(senders) => change({ ...value, senders })} />
-      <button type="button" className="text-btn" onClick={() => change(initial)}>
-        {t('重置筛选')}
-      </button>
-    </div>
-  )
 }
 
 function stamp(message: Message) {
@@ -418,9 +263,13 @@ export function Resources({
   close: () => void
   jump: (message: Message) => void
 }) {
-  const [kind, setKind] = useState<ResourceKind>('image')
-  const [filters, setFilters] = useState<Filters>(initial)
-  const [expanded, expand] = useState(false)
+  const scope = [chat.active?.id, chat.active?.floor, chat.revision, chat.localCutoff].join(':')
+  const saved = sessionFilters.get(chat.client)?.get(scope)
+  const [kind, setKind] = useState<ResourceKind>(saved?.kind ?? 'image')
+  const [filters, setFilters] = useState<Filters>(saved?.filters ?? initial)
+  const types = resourceTypes(kind, filters)
+  const mixed = types.length > 1
+  const album = !mixed && types[0] === 'image'
   const [selecting, select] = useState(false)
   const [selected, setSelected] = useState<ReadonlySet<number>>(new Set())
   const [viewer, showViewer] = useState<number>()
@@ -442,10 +291,17 @@ export function Resources({
   )
 
   useEffect(() => {
+    const map = sessionFilters.get(chat.client) ?? new Map()
+    map.set(scope, { kind, filters })
+    if (map.size > 12) map.delete(map.keys().next().value!)
+    sessionFilters.set(chat.client, map)
+  }, [chat.client, scope, kind, filters])
+  function apply(value: Filters) {
     resetSelection()
-    setKind('image')
-    setFilters(initial)
-  }, [chat.client, chat.active?.id, chat.active?.floor])
+    if (value.types.length === 1) setKind(value.types[0] as ResourceKind)
+    setFilters({ ...value, ...(value.types.length === 1 && { types: [] }) })
+  }
+  const controls = { chat, value: filters, apply, resource: kind }
 
   function stopBatch() {
     if (!batch.current) return
@@ -503,6 +359,7 @@ export function Resources({
   function pickTab(value: ResourceKind) {
     resetSelection()
     setKind(value)
+    setFilters({ ...filters, types: [], formats: [], extension: '' })
   }
 
   const tr = (key: string) => t(key)
@@ -512,7 +369,7 @@ export function Resources({
         <div className="resource-tools">
           <div className="resource-tabs" role="group" aria-label={tr('资源分类')}>
             {available.map(({ id, label, icon: Icon }) => (
-              <button key={id} type="button" aria-pressed={kind === id} onClick={() => pickTab(id)}>
+              <button key={id} type="button" aria-pressed={types.includes(id)} onClick={() => pickTab(id)}>
                 <Icon size={16} />
                 <span>{tr(label)}</span>
               </button>
@@ -520,37 +377,16 @@ export function Resources({
           </div>
           <div className="resource-tools-row">
             {advanced && !feed.unavailable && (
-              <button
-                type="button"
-                className="secondary resource-tool"
-                aria-controls={expanded ? 'resource-filters' : undefined}
-                aria-expanded={expanded}
-                onClick={() => expand(!expanded)}
-              >
-                <SlidersHorizontal size={16} />
-                {tr('筛选')}
-                {(filters.senders.length > 0 ||
-                  filters.days ||
-                  filters.month ||
-                  filters.formats.length > 0 ||
-                  filters.extension) && <span className="resource-filter-dot" />}
-              </button>
-            )}
-            {filters.month && (
-              <button
-                type="button"
-                className="resource-month"
-                onClick={() => {
+              <FilterBar
+                {...controls}
+                disabled={feed.loading || feed.navigation.busy}
+                locate={(range) => {
                   resetSelection()
-                  setFilters({ ...filters, month: '' })
+                  void feed.navigation.locate(range)
                 }}
-                title={tr('清除月份')}
-              >
-                <CalendarDays size={15} />
-                {filters.month}
-              </button>
+              />
             )}
-            {kind === 'image' && (
+            {album && (
               <button
                 type="button"
                 className="text-btn resource-tool"
@@ -560,21 +396,15 @@ export function Resources({
               </button>
             )}
           </div>
-          {expanded && advanced && !feed.unavailable && (
-            <FiltersView
-              chat={chat}
-              kind={kind}
-              value={filters}
-              change={(value) => {
-                resetSelection()
-                setFilters(value)
-              }}
-            />
-          )}
         </div>
+        {advanced && !feed.unavailable && (
+          <FilterSummary {...controls} data={feed.data} navigation={feed.navigation} loading={feed.loading} />
+        )}
         <ResourceTimeline
           key={feed.key}
-          kind={kind}
+          scrollKey={feed.key}
+          jumpTo={feed.navigation.jumpTo}
+          kind={mixed ? 'file' : kind}
           items={feed.messages}
           more={feed.more}
           footer={
@@ -602,9 +432,9 @@ export function Resources({
               <Empty icon={<active.icon />} title={tr('没有找到资源')} />
             ) : null
           }
-          renderItem={(message) => {
+          renderItem={(message, timeline) => {
             const user = chat.profiles.get(message.user.id) || message.user
-            if (kind === 'image')
+            if (album)
               return (
                 <div className="resource-cell" key={message.id}>
                   <div inert={selecting || undefined}>
@@ -612,6 +442,8 @@ export function Resources({
                       client={chat.client}
                       micro={feed.micro}
                       message={message}
+                      settled={timeline.settled}
+                      imageSize={message.image?.width && message.image?.height ? undefined : timeline.imageSize}
                       open={() => showViewer(message.id)}
                     />
                   </div>
@@ -628,8 +460,9 @@ export function Resources({
                   )}
                 </div>
               )
+            const itemKind = mixed ? types.find((type) => kindIs(message, type)) : kind
             return (
-              <article className={'resource-list-item ' + kind} key={message.id}>
+              <article className={'resource-list-item ' + itemKind} key={message.id}>
                 <div className="resource-item-sender">
                   <Avatar user={user} size={21} />
                   <b>{user.name}</b>
@@ -638,9 +471,13 @@ export function Resources({
                     <LocateFixed />
                   </IconButton>
                 </div>
-                {kind === 'file' ? (
+                {itemKind === 'image' ? (
+                  <div className="filter-mixed-photo">
+                    <PhotoView message={message} client={chat.client} open={() => showViewer(message.id)} />
+                  </div>
+                ) : itemKind === 'file' ? (
                   <FileCard client={chat.client} message={message} />
-                ) : kind === 'voice' ? (
+                ) : itemKind === 'voice' ? (
                   <VoicePlayer client={chat.client} message={message} />
                 ) : (
                   <div className="resource-link">
@@ -687,23 +524,25 @@ export function Resources({
           </div>
         )}
       </Dialog>
-      {image && kind === 'image' && (
+      {image?.image && (
         <ResourcesViewer
           chat={chat}
           message={image}
           close={() => showViewer(undefined)}
           jump={jump}
-          previous={index > 0 ? () => showViewer(feed.messages[index - 1]?.id) : undefined}
+          previous={album && index > 0 ? () => showViewer(feed.messages[index - 1]?.id) : undefined}
           next={
-            index < feed.messages.length - 1
-              ? () => showViewer(feed.messages[index + 1]?.id)
-              : feed.more && !feed.loading
-                ? () => {
-                    void feed.next()?.then((appended) => {
-                      if (appended?.[0]) showViewer((old) => (old === image.id ? appended[0].id : old))
-                    })
-                  }
-                : undefined
+            !album
+              ? undefined
+              : index < feed.messages.length - 1
+                ? () => showViewer(feed.messages[index + 1]?.id)
+                : feed.more && !feed.loading
+                  ? () => {
+                      void feed.next()?.then((appended) => {
+                        if (appended?.[0]) showViewer((old) => (old === image.id ? appended[0].id : old))
+                      })
+                    }
+                  : undefined
           }
         />
       )}

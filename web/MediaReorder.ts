@@ -37,6 +37,7 @@ export function useSortHandle(
     if (!list || !root || !source) return
     event.stopPropagation()
     cancel.current()
+    delete handle.dataset.suppressClick
     const { pointerId, clientX: startX, clientY: startY } = event
     const touch = event.pointerType === 'touch'
     let x = startX,
@@ -91,6 +92,8 @@ export function useSortHandle(
     function begin() {
       if (finished || drag) return
       drag = true
+      // Capturing the pointer can synthesize a click on the handle even after reordering.
+      handle.dataset.suppressClick = 'true'
       source!.dataset.moving = 'true'
       root!.dataset.sorting = 'true'
       document.body.append(ghost)
@@ -103,6 +106,7 @@ export function useSortHandle(
       y = e.clientY
       if (!drag && Math.hypot(x - startX, y - startY) >= 6) {
         if (touch) {
+          handle.dataset.suppressClick = 'true'
           stop()
           return
         }

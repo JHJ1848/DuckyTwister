@@ -132,6 +132,8 @@ final class NativeFiles {
         });
     }
 
+    void pauseUpdate() { update.leavingForSettings(); }
+
     void resumeUpdate() {
         if (trusted()) update.resumeIfFocused();
         else update.cancel();

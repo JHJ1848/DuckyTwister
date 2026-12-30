@@ -1,4 +1,5 @@
 import { SocialEntry, useSocial } from './Social'
+import { captionEvents } from './WindowChrome'
 import { TypingBar, ShareDialog, avatarDrag, dragMessage } from './Workspace'
 import { LinkText } from './links'
 import { getLocale, t } from './i18n'
@@ -497,6 +498,7 @@ export function Conversation({ chat, compact, panel, showPhoto, jump, clearJump,
         <SocialEntry />
         <button
           className="chat-heading"
+          title={room.isPlaza ? t('广场 · 在线成员') : room.name}
           onClick={() =>
             room.kind === 'group' ? social.group() : room.peer ? social.profile(room.peer) : panel('info')
           }
@@ -520,6 +522,7 @@ export function Conversation({ chat, compact, panel, showPhoto, jump, clearJump,
             )}
           </span>
         </button>
+        <div className="chat-drag" aria-hidden="true" {...captionEvents} />
         <div className="head-tools">
           {tags.inbox.count > 0 && (
             <button className="tag-jump" onClick={() => void locate(tags.inbox.ids[0])} aria-label="有人 @ 我">
@@ -752,7 +755,7 @@ export function Conversation({ chat, compact, panel, showPhoto, jump, clearJump,
                             )}
                             {m.officialSticker && <BirdSticker id={m.officialSticker} />}
                             {m.document && <FileCard client={client} message={m} />}
-                            {m.voice && <VoicePlayer client={client} message={m} />}
+                            {m.voice && <VoicePlayer sequence client={client} message={m} />}
                             {m.image && <PhotoView client={client} message={m} open={() => showPhoto(m)} />}
                             {share ? (
                               <div className="x-body" dir="auto">

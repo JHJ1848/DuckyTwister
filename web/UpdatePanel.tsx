@@ -1,4 +1,5 @@
 import { checkPolicy, snapshot } from './compat'
+import { flushPendingMedia } from './pendingMedia'
 import { authorizedRoute } from './githubFeed'
 import { checkFeed, independent, InvalidFeed, restartNeeded, assetLink } from './githubFeed'
 import { AboutBird } from './Workspace'
@@ -237,6 +238,13 @@ export function UpdatePanel({
 }) {
   const mandatory = gate?.status === 'required'
   const [checking, recheck] = useState(false)
+  const mounted = useRef(true)
+  useEffect(() => {
+    mounted.current = true
+    return () => {
+      mounted.current = false
+    }
+  }, [])
   const reason = gate?.reason
   const pauseText =
     reason === 'disabled'
@@ -250,6 +258,14 @@ export function UpdatePanel({
             : reason === 'recheck'
               ? t('未能重新确认兼容性，仍暂停连接。')
               : t('暂时无法核实服务版本。')
+  async function afterSave(action: () => void) {
+    if (checking) return
+    recheck(true)
+    await flushPendingMedia()
+    if (!mounted.current) return
+    recheck(false)
+    action()
+  }
   function quit() {
     cancel()
     if (native === 'windows' && host) host.postMessage('ducky:window:exitUpgrade')
@@ -344,7 +360,11 @@ export function UpdatePanel({
       recheck(true)
       const verdict = await checkPolicy(true)
       recheck(false)
-      if (verdict.status !== 'required' || JSON.stringify(verdict.update) !== JSON.stringify(gate.update))
+      if (
+        !mounted.current ||
+        verdict.status !== 'required' ||
+        JSON.stringify(verdict.update) !== JSON.stringify(gate.update)
+      )
         return
     }
     setReceived(0)
@@ -490,7 +510,7 @@ export function UpdatePanel({
               transfer !== 'untrusted' &&
               transfer !== 'unsigned' &&
               !manual && (
-                <button className="primary" disabled={checking} onClick={install}>
+                <button className="primary" disabled={checking} onClick={() => afterSave(install)}>
                   <ArrowDownToLine size={17} />
                   {transfer === 'permission' ? t('去授权') : t('立即更新')}
                 </button>
@@ -516,7 +536,7 @@ export function UpdatePanel({
           </>
         )}
         {result?.status === 'web' && (
-          <button className="primary" onClick={() => location.reload()}>
+          <button className="primary" disabled={checking} onClick={() => afterSave(() => location.reload())}>
             {t('刷新至')} {result.update.version} · #{result.update.build}
           </button>
         )}
@@ -538,11 +558,15 @@ export function UpdatePanel({
               {t('检查更新')}
             </button>
             {app ? (
-              <button className="text-btn" onClick={quit}>
+              <button className="text-btn" disabled={checking} onClick={() => afterSave(quit)}>
                 {t('退出应用')}
               </button>
             ) : (
-              <button className="text-btn" onClick={() => location.reload()}>
+              <button
+                className="text-btn"
+                disabled={checking}
+                onClick={() => afterSave(() => location.reload())}
+              >
                 {t('刷新')}
               </button>
             )}

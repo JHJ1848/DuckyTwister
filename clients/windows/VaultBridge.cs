@@ -11,6 +11,8 @@ internal sealed partial class DuckyTwisterForm
     private readonly SemaphoreSlim vaultGate = new(1, 1);
     private readonly VaultFiles vaultFiles = new();
     private bool choosingFolder;
+    private CancellationTokenSource? moving;
+    private string? movingToken;
     private string? vaultOwner;
     private LocalVault? activeVault;
 
@@ -24,16 +26,25 @@ internal sealed partial class DuckyTwisterForm
             id = Field(args, "id");
             string account = Field(args, "account"), action = Field(args, "action");
             if (!Regex.IsMatch(id, @"\A[0-9a-f-]{36}\z") || !VaultFiles.IsHash(account) || preferenceFile == null) return;
-            string? selected = null;
-            if (action == "choose")
+            if (action == "cancel")
+            {
+                // Cancellation must bypass the writer gate held by the migration.
+                if (account == vaultOwner && movingToken == Field(args, "path")) moving?.Cancel();
+                Reply(true);
+                return;
+            }
+            string? selected = action == "preview" ? Field(args, "path") : null;
+            if (action is "browse" or "relocate")
             {
                 if (choosingFolder) { Reply(null, "BUSY"); return; }
                 choosingFolder = true;
                 try
                 {
                     using var browser = new FolderBrowserDialog {
-                        Description = "选择存储位置。将新建独立的数据文件夹，原数据会保留。",
-                        ShowNewFolderButton = true
+                        Description = action == "relocate"
+                            ? "选择原来的 DuckyTwister-… 数据目录。仅可重新连接同一份数据。"
+                            : "选择存储位置。确认迁移后将新建独立的数据文件夹。",
+                        ShowNewFolderButton = action != "relocate"
                     };
                     if (browser.ShowDialog(this) != DialogResult.OK) { Reply(null, "CANCELLED"); return; }
                     selected = browser.SelectedPath;
@@ -47,33 +58,48 @@ internal sealed partial class DuckyTwisterForm
                 if (IsDisposed || quitting) return;
                 var progress = new Progress<(string Stage, long Done, long Total)>(p =>
                     PostDesktop(new { type = "ducky:vault", id, stage = p.Stage, done = p.Done, total = p.Total }));
+                if (action == "move")
+                {
+                    moving = new CancellationTokenSource();
+                    movingToken = Field(args, "path");
+                }
                 object? answer = await Task.Run(() =>
                 {
-                    if (activeVault == null || account != vaultOwner)
+                    if (activeVault == null || account != vaultOwner || action == "relocate")
                     {
-                        activeVault = new LocalVault(home, account);
+                        activeVault = new LocalVault(home, account, action == "relocate" ? selected : null);
                         vaultOwner = account;
                     }
                     var vault = activeVault;
                     vault.AssertActive();
+                    LocalVault.Migration? plan = null;
                     switch (action)
                     {
-                        case "status": break;
-                        case "choose": case "reset":
+                        case "status": case "relocate": break;
+                        case "open":
+                            System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo
+                            {
+                                FileName = vault.Root, UseShellExecute = true, Verb = "open"
+                            });
+                            break;
+                        case "browse": case "preview": case "default":
+                            plan = vault.Preview(selected);
+                            break;
+                        case "move":
                             var clock = System.Diagnostics.Stopwatch.StartNew();
                             string stage = "";
-                            vault.Migrate(selected, (op, n, total) =>
+                            vault.Move(movingToken!, (op, n, total) =>
                             {
                                 if (op == stage && n < total && clock.ElapsedMilliseconds < 90) return;
                                 stage = op; clock.Restart();
                                 ((IProgress<(string,long,long)>)progress).Report((op,n,total));
-                            });
+                            }, moving!.Token);
                             break;
                         case "clean": vault.Clean(Field(args,"path")); break;
                         case "purge": VaultFiles.Purge(vault.Root); break;
                         default: return vaultFiles.Execute(vault.Root, account, action, args);
                     }
-                    return (object)new { root=vault.Root, defaultRoot=vault.DefaultRoot, previous=vault.Previous, sizes=VaultFiles.Sizes(vault.Root) };
+                    return (object)new { root=vault.Root, defaultRoot=vault.DefaultRoot, previous=vault.Previous, sizes=VaultFiles.Sizes(vault.Root), free=vault.Available, plan };
                 });
                 if (answer is byte[] raw)
                 {
@@ -87,13 +113,21 @@ internal sealed partial class DuckyTwisterForm
                 }
                 else Reply(answer);
             }
-            finally { vaultGate.Release(); }
+            finally
+            {
+                moving?.Dispose();
+                moving = null;
+                movingToken = null;
+                vaultGate.Release();
+            }
         }
         catch (Exception ex)
         {
             string code = ex switch
             {
-                InvalidDataException or CryptographicException => "INTEGRITY",
+                OperationCanceledException => "CANCELLED",
+                InvalidOperationException e when e.Message is "STALE" or "MISSING_ATTACHMENT" => e.Message,
+                InvalidDataException or CryptographicException or EndOfStreamException => "INTEGRITY",
                 UnauthorizedAccessException or ArgumentException or NotSupportedException => "UNSAFE",
                 IOException e when (e.HResult & 65535) is 112 or 39 => "SPACE",
                 IOException e when e.Message.StartsWith("目标磁盘可用空间不足") => "SPACE",

@@ -17,8 +17,8 @@ if '--transition' in sys.argv:
     out.mkdir(exist_ok=True)
 assert len(book)==12
 name='太鸟转转转用户功能手册'
-stamp=f"Ducky Twister　{release['version']} Beta　·　Build {release['build']}"
-intro='Windows x64 需 WebView2，Android 8 或以上。请从可信渠道获取候选包。当前 Windows 候选未签名，iOS 仅提供工程。请勿卸载旧版来强行覆盖。注册、好友、私聊、群聊及隐私功能需要新版服务，旧服务可能只显示广场。新版本尚未对外开放。'
+stamp=f"Ducky Twister　{release['version']} {release['track'].title()}　·　Build {release['build']}"
+intro='Windows x64 需 WebView2，Android 8 或以上。请从官方发布页下载，在原目录覆盖更新，无需先卸载。Windows 安装包通过项目签名清单与摘要校验，未使用 Windows 发布者证书。iOS 仅提供工程。'
 shots={1:('manual-06/01-add.png','桌面 · 申请好友'),2:('guide06/02-mobile.png','手机视口 · 联系人引导'),3:('drag-06/draft.png','桌面 · 附件待发送'),4:('manual-06/08-playback.png','手机视口 · 收听语音'),5:('manual-06/04-desktop-chat.png','桌面 · 双人私聊'),6:('social-06/06-group.png','私有群 · 群聊界面'),9:('social-06/07-confirm-share.png','桌面 · 核对接收人'),10:('performance-06/final-mobile-typing-names.png','手机视口 · 输入名单'),11:('manual-06/09-clear-confirm.png','桌面 · 清除本机记录'),12:('manual-06/06-denied.png','模拟权限拒绝')}
 intro+=f' 在 Windows 托盘退出旧实例，安装器升级时选原目录。免安装版完整解压到新目录后打开 DuckyTwister.exe。在 Android 上核实来源后打开 APK，按系统提示覆盖安装。安装后进入设置中的版本与更新，确认构建 {release["build"]}。'
 md=['# '+name,stamp,intro,'## 目录']

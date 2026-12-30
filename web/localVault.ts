@@ -4,7 +4,24 @@ import { accountStore, cache } from './model'
 
 export const vaultSupported = !!host
 type Kind = 'chats' | 'images' | 'voice' | 'files'
-export type VaultStatus = { root: string; defaultRoot: string; previous: string[]; sizes: Record<Kind, number> }
+export type VaultStatus = {
+  root: string
+  defaultRoot: string
+  previous: string[]
+  sizes: Record<Kind, number>
+  free: number
+  plan?: { token: string; source: string; target: string; bytes: number; free: number }
+}
+export type VaultAction =
+  | 'status'
+  | 'open'
+  | 'browse'
+  | 'preview'
+  | 'default'
+  | 'move'
+  | 'relocate'
+  | 'clean'
+  | 'purge'
 type Progress = (stage: string, done: number, total: number) => void
 type Meta = { tag: string; mime: string }
 type Reply = {
@@ -77,6 +94,14 @@ async function send<T>(account: string, action: string, fields: object = {}, pro
 }
 let queued = Promise.resolve()
 let generation = 0
+function enqueue<T>(run: () => Promise<T>) {
+  const promise = queued.then(run)
+  queued = promise.then(
+    () => {},
+    () => {},
+  )
+  return promise
+}
 function store(account: string, category: Kind, key: string, meta: Meta, data: Blob) {
   const run = async () => {
     const tx = crypto.randomUUID()
@@ -91,9 +116,34 @@ function store(account: string, category: Kind, key: string, meta: Meta, data: B
       await send(account, 'put', { category, key, ...meta, offset, size: data.size, tx, chunk })
     }
   }
-  const promise = queued.then(run)
-  queued = promise.catch(() => {})
-  return promise
+  return enqueue(run)
+}
+
+// A reserved authenticated tag keeps unsent media outside the evictable file cache.
+async function pendingMeta(id: string) {
+  const match = /^([0-9]+):[a-z0-9-]+$/i.exec(id)
+  if (!match) throw Error('UNSAFE')
+  const room = await hash('pending-room:' + match[1])
+  const key = await hash('pending-file:' + id)
+  return { key, room, tag: 'pending-v1:' + room, mime: 'application/octet-stream' }
+}
+export async function putPendingBlob(account: string, id: string, data: Blob): Promise<void> {
+  if (!data.size || data.size > 17 * 1048576) throw Error('SIZE')
+  const meta = await pendingMeta(id)
+  await store(account, 'files', meta.key, meta, data)
+}
+export async function getPendingBlob(account: string, id: string) {
+  const meta = await pendingMeta(id)
+  return enqueue(() => send<Blob | null>(account, 'get', { category: 'files', ...meta }))
+}
+export async function deletePendingBlob(account: string, id: string): Promise<void> {
+  const { room, key } = await pendingMeta(id)
+  await enqueue(() => send(account, 'deletePending', { scope: 'item', room, key }))
+}
+export async function deletePendingRoom(account: string, room?: number): Promise<void> {
+  const fields =
+    room === undefined ? { scope: 'all' } : { scope: 'room', room: await hash('pending-room:' + room) }
+  await enqueue(() => send(account, 'deletePending', fields))
 }
 const stateKey = '0'.repeat(64)
 const stateMeta = { category: 'chats', key: stateKey, tag: 'state-v1', mime: 'application/json' }
@@ -169,16 +219,19 @@ export function detachLocalAccount() {
   flush = undefined
   if (old) generation++
 }
-export async function vaultAction(
-  account: string,
-  action: 'status' | 'choose' | 'reset' | 'clean' | 'purge',
-  progress: Progress,
-  path?: string,
-) {
-  if (active === account) await flush?.()
+export async function vaultAction(account: string, action: VaultAction, progress: Progress, path?: string) {
+  if (active === account && action !== 'relocate') await flush?.()
   if (action === 'purge') generation++
+  const run = () => send<VaultStatus>(account, action, { path }, progress)
+  // Queue durable writes behind the cutover. The WebView journal remains live.
+  if (action === 'move') return enqueue(run)
   await queued
-  return send<VaultStatus>(account, action, { path }, progress)
+  const result = await run()
+  if (action === 'relocate' && active === account) await flush?.()
+  return result
+}
+export function cancelVaultMigration(account: string, token: string) {
+  return send(account, 'cancel', { path: token })
 }
 
 // A local copy can only be consumed after the authenticated server authorizes this exact representation.

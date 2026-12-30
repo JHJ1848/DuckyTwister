@@ -64,6 +64,12 @@ final class AppUpdate {
         catch (RuntimeException unavailable) { return false; }
     }
 
+    // Some Android settings activities return focus without delivering a result.
+    // Only resume a user-initiated update after the host actually lost foreground.
+    void leavingForSettings() {
+        if (pending != null) returnedFromSettings = true;
+    }
+
     boolean activityResult(int requestCode) {
         if (requestCode != INSTALL_ACCESS) return false;
         if (pending != null) {

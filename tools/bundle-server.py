@@ -11,6 +11,7 @@ root = Path(__file__).resolve().parents[1]
 parser = argparse.ArgumentParser(description=__doc__)
 parser.add_argument('--docker', action='store_true', help='Also export the verified Linux x64 image into an offline deployment ZIP')
 parser.add_argument('--transition', action='store_true', help='Keep previous same-version artifacts and use a build-specific chat image tag')
+parser.add_argument('--chat-only', action='store_true', help='Ship only chat and migration tools, without optional worker images or configs')
 args = parser.parse_args()
 release=json.loads((root/'release.json').read_text(encoding='utf-8'))
 build=release['build']
@@ -50,6 +51,9 @@ for label, folder, channel in [('dist', 'server-web', 'server'), ('local-web', '
         if file.is_symlink() or (file not in (directory / 'build.json',directory / 'update-public.json') and file.suffix.lower() not in {'.js', '.css', '.png', '.webp', '.html', '.svg', '.ico', '.webmanifest', '.txt'}):
             raise ValueError(f'Unexpected build output: {file.name}')
         include[label + '/' + file.relative_to(directory).as_posix()] = file.relative_to(root).as_posix()
+if args.chat_only:
+    extras = [name for name in extras if not name.startswith(('compose.', 'bot/', 'tools/Tibo', 'tools/tibo', 'ops/tibo', 'ops/mihomo', 'docs/tibo'))]
+    include = {k: v for k, v in include.items() if not k.startswith(('bot/', 'x-relay/', 'compose.tibo', 'compose.x.', 'compose.model.', 'tools/Tibo', 'tools/tibo', 'ops/tibo', 'ops/mihomo', 'docs/tibo'))}
 def content(source):
     data=(root/source).read_bytes()
     if args.transition and source in ('compose.yaml','ops/docker-start.md','ops/docker-migration.md'):
@@ -99,7 +103,7 @@ if args.docker:
     target = artifacts / (name + '.zip')
     with tempfile.TemporaryDirectory(dir=artifacts) as tmp:
         archive = Path(tmp) / 'image.tar'
-        workers = {'bot':'duckytwister-tibo:'+version,'x-relay':'duckytwister-x-relay:'+version}
+        workers = {} if args.chat_only else {'bot':'duckytwister-tibo:'+version,'x-relay':'duckytwister-x-relay:'+version}
         for folder, image in workers.items():
             files={p.split('/',1)[1]:sha256((root/src).read_bytes()).hexdigest() for p,src in include.items()
                    if p.startswith(folder+'/') and not p.endswith(('Dockerfile','.dockerignore','README.md'))}

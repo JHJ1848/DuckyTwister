@@ -1,4 +1,5 @@
 import { checkPolicy, usePolicy, allowed, canUseOffline } from './compat'
+import { VaultRecovery } from './LocalStoragePanel'
 import { loadLocalAccount, detachLocalAccount, vaultSupported } from './localVault'
 import { Guide } from './Guide'
 import { SocialProvider, SocialRail, SocialActions } from './Social'
@@ -18,7 +19,7 @@ import { createRoot } from 'react-dom/client'
 import { Bell, BellOff, CloudOff, Settings2 } from 'lucide-react'
 import { cache, defaultServer, errorText, normalizeServer, params, type Message, type Session } from './model'
 import { Remote, RequestError } from './remote'
-import { setWindowMode, WindowChrome } from './WindowChrome'
+import { captionEvents, setWindowMode, WindowChrome } from './WindowChrome'
 import { Access } from './Access'
 import { Avatar, AvatarClient, IconButton, Logo, Spinner } from './ui'
 import { useRooms } from './useRooms'
@@ -150,6 +151,7 @@ function Chat({
             <aside className="roster">
               <header
                 className="club-brand"
+                {...captionEvents}
                 onDragOver={(e) => {
                   if (e.dataTransfer.types.includes('application/x-ducky-user')) e.preventDefault()
                 }}
@@ -240,6 +242,7 @@ function Chat({
                 logout={logout}
                 jump={(m) => {
                   setPanel(undefined)
+                  if (m.roomId !== active?.id) void chat.switchRoom(m.roomId)
                   setJump(m)
                 }}
                 showPhoto={showPhoto}
@@ -354,6 +357,7 @@ function App() {
   useLayoutEffect(() => {
     document.documentElement.dataset.theme = dark ? 'dark' : 'light'
     appearance?.postMessage(dark ? 'dark' : 'light')
+    sendTray('appearance', { dark })
     document.querySelector('meta[name=theme-color]')?.setAttribute('content', dark ? '#171717' : '#ffffff')
   }, [dark])
   useEffect(() => {
@@ -375,8 +379,10 @@ function App() {
   }, [])
   const loginSerial = useRef(0)
   const [preparing, prepare] = useState(false)
+  const [vaultFailure, setVaultFailure] = useState<{ session: Session; remote: Remote }>()
   const clear = useCallback(() => {
     loginSerial.current++
+    setVaultFailure(undefined)
     prepare(false)
     for (const remote of [client, pending?.remote]) {
       if (remote) {
@@ -405,10 +411,10 @@ function App() {
   }, [clear])
   const logout = useCallback(() => {
     setIssue('')
-    const remote = client || pending?.remote || (incomplete ? new Remote(incomplete) : undefined)
+    const remote = client || pending?.remote || vaultFailure?.remote || (incomplete ? new Remote(incomplete) : undefined)
     void remote?.logout().catch(() => notice('已退出本机，暂时无法撤销远端会话'))
     clear()
-  }, [client, pending, incomplete, clear, notice])
+  }, [client, pending, vaultFailure, incomplete, clear, notice])
   const login = useCallback(
     (session: Session, remember = true) => {
       const { user, base, token } = session
@@ -431,15 +437,17 @@ function App() {
       }
       const serial = ++loginSerial.current
       prepare(true)
+      setVaultFailure(undefined)
       void loadLocalAccount(current.key)
+        .then(() => {
+          if (loginSerial.current === serial) setClient(current)
+        })
         .catch(() => {
-          if (loginSerial.current === serial) notice(t('无法访问目录，请检查磁盘连接和读写权限。'))
+          // Do not mount empty composers or queues over an unavailable account.
+          if (loginSerial.current === serial) setVaultFailure({ session, remote: current })
         })
         .finally(() => {
-          if (loginSerial.current === serial) {
-            prepare(false)
-            setClient(current)
-          }
+          if (loginSerial.current === serial) prepare(false)
         })
     },
     [notice],
@@ -480,6 +488,8 @@ function App() {
         <main className="blank restore">
           <Spinner />
         </main>
+      ) : vaultFailure ? (
+        <VaultRecovery account={vaultFailure.remote.key} retry={() => login(vaultFailure.session)} logout={logout} />
       ) : pending ? (
         <main className="blank restore">
           {issue ? (

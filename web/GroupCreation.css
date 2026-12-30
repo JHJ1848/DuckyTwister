@@ -1,0 +1,70 @@
+.group-grid {
+  display: inline-flex;
+  flex: none;
+  flex-flow: row wrap;
+  align-content: center;
+  justify-content: center;
+  gap: 2px;
+  padding: 2px;
+  background: var(--glass-chip, var(--input));
+  border-radius: 25%;
+  overflow: hidden;
+}
+.group-grid > .avatar,
+.social-cell .social-card .group-grid > .avatar {
+  width: var(--cell);
+  height: var(--cell);
+  flex: none;
+  border-radius: 25%;
+}
+.group-creator fieldset {
+  min-width: 0;
+  padding: 0;
+  border: 0;
+}
+.group-creator details {
+  margin-top: 12px;
+  font-size: 13px;
+}
+.group-creator summary {
+  color: var(--muted);
+  cursor: pointer;
+  padding-block: 7px;
+}
+.social-picker .social-chosen {
+  max-height: 132px;
+  overflow: auto;
+}
+.social-picker .social-chosen button {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  max-width: 100%;
+}
+.social-picker .social-chosen button > svg {
+  flex: none;
+}
+.group-creator .group-submit {
+  display: grid;
+  gap: 6px;
+}
+.group-creator .group-submit button {
+  min-height: 42px;
+}
+.social-dialog .group-result {
+  max-width: calc(100% - 24px);
+}
+:not(.dialog-inner) > .social-undo.group-result {
+  left: 50%;
+  width: max-content;
+  max-width: min(94vw, 520px);
+}
+.group-result .icon-btn {
+  color: inherit;
+}
+.group-result span {
+  overflow-wrap: anywhere;
+}
+.group-result button {
+  flex: none;
+}

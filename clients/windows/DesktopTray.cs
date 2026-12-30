@@ -22,6 +22,8 @@ internal sealed partial class DuckyTwisterForm
     private readonly Timer notificationTimer = new() { Interval = 450 };
     private Dictionary<string, object>? pendingNotice;
     private long noticeId;
+    private TrayMenu? trayMenu;
+    private bool? menuDark;
     private string Brand => DesktopText.Brand(language);
     private bool Hidden => !Visible || WindowState == FormWindowState.Minimized;
     private bool FocusedHere => !Hidden && Form.ActiveForm == this;
@@ -106,6 +108,7 @@ internal sealed partial class DuckyTwisterForm
             switch (Field(input, "action"))
             {
                 case "get": PublishDesktop(); break;
+                case "appearance": menuDark = Flag(input, "dark", darkBar); break;
                 case "settings":
                     UpdateSettings(input, false);
                     SaveDesktop();
@@ -195,27 +198,42 @@ internal sealed partial class DuckyTwisterForm
 
     private void ShowTrayMenu()
     {
-        var menu = new ContextMenuStrip { ShowImageMargin = false, ShowCheckMargin = true };
-        menu.Closed += (_, _) => menu.Dispose();
-        menu.Items.Add(Brand).Enabled = false;
-        var status = menu.Items.Add((dnd ? "☾ " : "● ") + words[online ? 0 : 1]);
-        status.ForeColor = online ? Color.SeaGreen : Color.Gray;
-        menu.Items.Add(new ToolStripSeparator());
-        menu.Items.Add(words[2], null, (_, _) => RestoreWindow());
-        var notify = new ToolStripMenuItem(words[3]) { Checked = notifications };
-        notify.Click += (_, _) => MenuAction("notifications", !notifications);
-        notify.Enabled = account != "";
-        menu.Items.Add(notify);
-        var quiet = new ToolStripMenuItem(words[4]) { Checked = dnd };
-        quiet.Click += (_, _) => MenuAction("dnd", !dnd);
-        quiet.Enabled = account != "";
-        menu.Items.Add(quiet);
-        menu.Items.Add(words[5], null, (_, _) => { RestoreWindow(); MenuAction("settings"); }).Enabled = account != "";
-        menu.Items.Add(new ToolStripSeparator());
-        menu.Items.Add(words[6], null, (_, _) => { RestoreWindow(); MenuAction("logout"); }).Enabled = account != "";
-        menu.Items.Add(words[7], null, (_, _) => RequestExit());
+        if (quitting || exitPending || IsDisposed || Disposing || !IsHandleCreated) return;
+        var point = Cursor.Position;
+        var dpi = TrayMenu.MonitorDpi(point, Dpi(Handle));
+        var dark = menuDark ?? darkBar;
+        if (trayMenu?.Visible == true) { trayMenu.Close(); return; }
+
+        // WinForms still uses the drop-down after Closed while finishing the item click.
+        // Reuse it until a later opening needs a new layout or the form itself is disposed.
+        if (trayMenu == null || !trayMenu.Matches(language, dpi, dark))
+        {
+            trayMenu?.Dispose();
+            trayMenu = new TrayMenu(language, dpi, dark, Icon, QueueTrayAction);
+        }
+        trayMenu.RefreshState(account != "", online, notifications, dnd);
         SetForegroundWindow(Handle);
-        menu.Show(Cursor.Position);
+        trayMenu.OpenAt(point);
+    }
+
+    private void QueueTrayAction(TrayMenu.Command command)
+    {
+        if (quitting || exitPending || IsDisposed || Disposing || !IsHandleCreated) return;
+        var owner = account;
+        BeginInvoke((Action)(() =>
+        {
+            if (quitting || exitPending || IsDisposed || Disposing) return;
+            if (command == TrayMenu.Command.Quit) { RequestExit(); return; }
+            if (command == TrayMenu.Command.Open) { RestoreWindow(); return; }
+            if (account == "" || owner != account) return;
+            switch (command)
+            {
+                case TrayMenu.Command.Notify: MenuAction("notifications", !notifications); break;
+                case TrayMenu.Command.Quiet: MenuAction("dnd", !dnd); break;
+                case TrayMenu.Command.Settings: RestoreWindow(); MenuAction("settings"); break;
+                case TrayMenu.Command.SignOut: RestoreWindow(); MenuAction("logout"); break;
+            }
+        }));
     }
 
     internal void RequestExit()
@@ -272,6 +290,8 @@ internal sealed partial class DuckyTwisterForm
             closeTimer.Dispose();
             notificationTimer.Dispose();
             if (IsHandleCreated && bossKey) UnregisterHotKey(Handle, HotkeyId);
+            trayMenu?.Dispose();
+            trayMenu = null;
             RemoveTray();
         }
         base.Dispose(disposing);

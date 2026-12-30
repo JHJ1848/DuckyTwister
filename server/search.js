@@ -41,6 +41,10 @@ export function search(store, uid, body, roomId = store.plazaId) {
   check(body && typeof body === 'object')
   const { db, messageSelect, visibleMessages, page } = store
   const { floor } = store.requireMember(roomId, uid)
+  const { cutoff = 0, seek, after } = body
+  check(Number.isSafeInteger(cutoff) && cutoff >= 0)
+  check(after === undefined || (positive(after) && !body.before))
+  check(seek === undefined || (!after && !body.before && Array.isArray(seek) && seek.length === 2 && seek.every(Number.isSafeInteger) && seek[0] < seek[1]))
   check(Number.isSafeInteger(floor) && floor >= 0)
   const { q = '', order = 'newest', before, limit = 30 } = body
   check(
@@ -53,7 +57,7 @@ export function search(store, uid, body, roomId = store.plazaId) {
   const terms = [...new Set(q.trim().split(/\s+/u).filter(Boolean))]
   check(terms.length <= 12, '请减少关键词数量')
   const clauses = ['m.room_id=?', 'm.id>?', 'u.deleted=0', 'm.recalled=0', '1=1' + visibleMessages]
-  const args = [roomId, floor, uid]
+  const args = [roomId, Math.max(floor, cutoff), uid]
   const ranges = list(
     body.ranges,
     32,
@@ -68,7 +72,7 @@ export function search(store, uid, body, roomId = store.plazaId) {
     args.push(JSON.stringify(body.senders))
   }
   const extensions = list(body.extensions, 32, v => typeof v === 'string' && /^[a-z0-9]{1,20}$/i.test(v))
-  if (extensions.length) {
+  if (extensions.length && !(Array.isArray(body.types) && body.types.includes('file'))) {
     clauses.push("f.kind='file' AND f.extension IN (SELECT value FROM json_each(?))")
     args.push(JSON.stringify(extensions.map(v => v.toLowerCase())))
   }
@@ -82,8 +86,8 @@ export function search(store, uid, body, roomId = store.plazaId) {
   const filters = {
     types: {
       text: "m.text<>''",
-      image: 'm.bytes IS NOT NULL AND ms.asset_id IS NULL',
-      file: "f.kind='file'",
+      image: 'm.bytes IS NOT NULL AND ms.asset_id IS NULL AND ms.official IS NULL',
+      file: "f.kind='file'" + (extensions.length ? ' AND f.extension IN (SELECT value FROM json_each(?))' : ''),
       voice: 'v.message_id IS NOT NULL',
       link: "(instr(lower(m.text),'https://') OR instr(lower(m.text),'http://') OR instr(lower(m.text),'www.'))",
       reply: quote,
@@ -103,7 +107,8 @@ export function search(store, uid, body, roomId = store.plazaId) {
       '(' +
         values
           .map((v) => {
-            for (const _ of map[v].matchAll(/\?/g)) args.push(uid)
+            if (v === 'file' && extensions.length) args.push(JSON.stringify(extensions.map(v => v.toLowerCase())))
+            else for (const _ of map[v].matchAll(/\?/g)) args.push(uid)
             return '(' + map[v] + ')'
           })
           .join(' OR ') +
@@ -124,35 +129,43 @@ export function search(store, uid, body, roomId = store.plazaId) {
     messageSelect.replace('SELECT m.id', 'SELECT (' + score + ') AS points,m.id') +
     ' WHERE ' +
     clauses.join(' AND ')
-  let cursor = ''
   const params = [...terms, ...args]
-  if (before) {
-    if (ranked) {
-      const prior = positive(body.beforeScore)
-        ? { points: body.beforeScore }
-        : db.prepare('SELECT points FROM (' + query + ' AND m.id=?)').get(...params, before)
-      check(prior, '搜索结果已变化，请重新搜索')
-      cursor = ' AND (points,id)<(?,?)'
-      params.push(prior.points, before)
-    } else {
-      cursor = asc ? ' AND id>?' : ' AND id<?'
-      params.push(before)
+  const matches = ' FROM (' + query + ') WHERE points>0'
+  const ordering = (reverse = false) => ' ORDER BY ' +
+    (ranked ? (reverse ? 'points ASC,' : 'points DESC,') : '') + 'id ' + (asc !== reverse ? 'ASC' : 'DESC')
+  // A seek changes the cursor, never the applied date ranges or their count.
+  const total = body.count === true && !before && !after
+    ? db.prepare('SELECT count(*) AS total' + matches).get(...params).total
+    : undefined
+  let cursor = ''
+  let hasPrevious = false
+  if (before || after || seek) {
+    const id = before || after
+    const anchor = seek
+      ? db.prepare('SELECT id,points' + matches + ' AND createdAt>=? AND createdAt<?' + ordering() + ' LIMIT 1').get(...params, ...seek)
+      : ranked && !positive(body.beforeScore)
+        ? db.prepare('SELECT id,points' + matches + ' AND id=?').get(...params, id)
+        : { id, points: body.beforeScore }
+    if (seek && !anchor) return { messages: [], more: false, total }
+    check(anchor, '搜索结果已变化，请重新搜索')
+    const tuple = ranked ? '(points,id)' : 'id'
+    const placeholders = ranked ? '(?,?)' : '?'
+    const values = ranked ? [anchor.points, anchor.id] : [anchor.id]
+    const forward = asc ? '>' : '<'
+    const backward = asc ? '<' : '>'
+    if (seek) {
+      hasPrevious = !!db.prepare('SELECT 1' + matches + ' AND ' + tuple + backward + placeholders + ' LIMIT 1').get(...params, ...values)
     }
+    cursor = ' AND ' + tuple + (after ? backward : forward) + (seek ? '=' : '') + placeholders
+    params.push(...values)
   }
-  const rows = db
-    .prepare(
-      'SELECT * FROM (' +
-        query +
-        ') WHERE points>0' +
-        cursor +
-        ' ORDER BY ' +
-        (ranked ? 'points DESC,' : '') +
-        'id ' +
-        (asc ? 'ASC' : 'DESC') +
-        ' LIMIT ?',
-    )
-    .all(...params, limit + 1)
-  const result = page(rows.slice(0, limit), uid, rows.length > limit, floor)
-  if (ranked && result.more) result.nextScore = rows[limit - 1].points
+  const rows = db.prepare('SELECT *' + matches + cursor + ordering(!!after) + ' LIMIT ?').all(...params, limit + 1)
+  const selected = rows.slice(0, limit)
+  if (after) selected.reverse()
+  const result = page(selected, uid, rows.length > limit, floor)
+  if (total !== undefined) result.total = total
+  if (seek || after) result.moreAfter = after ? rows.length > limit : hasPrevious
+  if (ranked && result.moreAfter) result.previousScore = selected[0].points
+  if (ranked && result.more && !after) result.nextScore = selected.at(-1).points
   return result
 }

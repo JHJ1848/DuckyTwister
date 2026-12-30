@@ -50,6 +50,8 @@ import {
 import { number, t } from './i18n'
 import { play } from './sounds'
 import './Social.css'
+import './GroupCreation.css'
+import { useGroupCreation } from './useGroupCreation'
 
 type Friend = Member & { note: string; folderId: number | null; version: number; roomId: number | null }
 type Folder = { id: number; name: string; version: number }
@@ -109,6 +111,7 @@ type Profile = {
   quota: { like: Quota; egg: Quota }
 }
 type Group = {
+  faces?: Room['faces']
   roomId: number
   name: string
   cover: number
@@ -128,7 +131,8 @@ type View =
   | { kind: 'list'; tab: Tab }
   | { kind: 'profile'; id: number }
   | { kind: 'group'; id: number; invite?: number }
-  | { kind: 'privacy' | 'create' | 'search' | 'folders' }
+  | { kind: 'create'; friendId?: number }
+  | { kind: 'privacy' | 'search' | 'folders' }
   | { kind: 'room'; id: number }
 type Undo = { title: string; run: () => void }
 type Command = (
@@ -164,6 +168,7 @@ const contactType = 'application/x-ducky-friend',
   messageType = 'application/x-ducky-message',
   roomType = 'application/x-ducky-room'
 function dragStart(e: DragEvent, type: string, id: number) {
+  if (type === roomType || type === contactType) document.documentElement.dataset.pinDrag = 'true'
   e.dataTransfer.setData(type, String(id))
   if (type === contactType) e.dataTransfer.setData('application/x-ducky-user', String(id))
   e.dataTransfer.effectAllowed = type === contactType ? 'copyMove' : 'move'
@@ -193,6 +198,7 @@ function hover(e: DragEvent, type: string) {
   return true
 }
 function cleanup() {
+  delete document.documentElement.dataset.pinDrag
   document.querySelectorAll<HTMLElement>('[data-drop].social-target').forEach((n) => delete n.dataset.drop)
 }
 function leave(e: DragEvent) {
@@ -327,6 +333,16 @@ export function SocialProvider({ chat, children }: { chat: Rooms; children: Reac
     setConfirm(undefined)
     setFault('')
   }
+  const creation = useGroupCreation(chat, current, close)
+  const creationCard = creation.pending && !creation.busy && current?.kind !== 'create' && (
+    <div className="social-undo group-result" role="status">
+      <span>{creation.message}</span>
+      <button onClick={() => void creation.submit()}>{creation.action}</button>
+      {creation.pending.receipt && (
+        <IconButton label="关闭" onClick={creation.dismiss}><X size={16} /></IconButton>
+      )}
+    </div>
+  )
   const back = () => {
     setViews((v) => v.slice(0, -1))
     setFault('')
@@ -450,12 +466,12 @@ export function SocialProvider({ chat, children }: { chat: Rooms; children: Reac
   return (
     <Context.Provider value={ctx}>
       {children}
-      {enabled && current ? (
+      {(enabled || current?.kind === 'create') && current ? (
         <Dialog
           className={'social-dialog ' + (current.kind === 'list' ? 'social-list-dialog' : '')}
           title={historyTitle}
           close={close}
-          back={views.length > 1 ? back : undefined}
+          back={views.length > 1 || current.kind === 'create' ? back : undefined}
         >
           {fault && (
             <p role="alert" className="social-error">
@@ -471,7 +487,7 @@ export function SocialProvider({ chat, children }: { chat: Rooms; children: Reac
               ) : current.kind === 'privacy' ? (
                 <Privacy />
               ) : current.kind === 'create' ? (
-                <GroupEditor />
+                <GroupCreator creation={creation} friendId={current.friendId} />
               ) : current.kind === 'group' ? (
                 <GroupCard id={current.id} invite={current.invite} />
               ) : current.kind === 'folders' ? (
@@ -483,10 +499,10 @@ export function SocialProvider({ chat, children }: { chat: Rooms; children: Reac
               ) : null}
             </div>
           )}
-          {undoCard}
+          {creationCard || undoCard}
         </Dialog>
       ) : (
-        undoCard
+        creationCard || undoCard
       )}
       {confirm && (
         <Dialog title="请确认" className="small-dialog" close={() => setConfirm(undefined)}>
@@ -519,6 +535,20 @@ const tabs = {
 } as const
 function groupFace(id: number, size = 36) {
   return <img className="avatar" alt="" src={portrait(id || 0)} width={size} height={size} draggable={false} />
+}
+function GroupFace({ group, size = 36 }: { group: Pick<Room, 'faces' | 'cover'>; size?: number }) {
+  const { chat } = useSocial()
+  const faces = group.faces
+  if (!faces?.length) return groupFace(group.cover, size)
+  const cols = faces.length === 1 ? 1 : faces.length <= 4 ? 2 : 3
+  const cell = (size - 4 - (cols - 1) * 2) / cols
+  return (
+    <span className="group-grid" style={{ width: size, height: size, '--cell': cell + 'px' } as React.CSSProperties} aria-hidden="true">
+      {faces.map((face) => (
+        <Avatar key={face.id} user={chat.profiles.get(face.id) || { ...face, name: '' }} size={cell} />
+      ))}
+    </span>
+  )
 }
 function roomName(r: Room, s?: Snapshot) {
   return (r.peer && s?.friends.find((f) => f.id === r.peer?.id)?.note) || r.name
@@ -775,7 +805,7 @@ function RoomList({ items }: { items: Room[] }) {
                 show({ kind: 'room', id: r.id })
               }}
             >
-              {r.peer ? <Avatar user={r.peer} /> : r.isPlaza ? <Logo size={36} /> : groupFace(r.cover)}
+              {r.peer ? <Avatar user={r.peer} /> : r.isPlaza ? <Logo size={36} /> : <GroupFace group={r} />}
               <span className="social-copy">
                 <b>{title}</b>
                 <small>
@@ -1207,7 +1237,7 @@ function useRecord<T>(path: string) {
   }
 }
 function ProfileCard({ id }: { id: number }) {
-  const { chat, data, profile, privacy, run, direct, busy, act, close, ask, egg } = useSocial()
+  const { chat, data, profile, privacy, run, direct, busy, act, close, ask, egg, show } = useSocial()
   const { value: p, loading } = useRecord<Profile>('/social/profile?userId=' + id)
   const [text, write] = useState(''),
     [adding, edit] = useState(false)
@@ -1299,10 +1329,16 @@ function ProfileCard({ id }: { id: number }) {
         </>
       ) : p.relation === 'friend' ? (
         <>
-          <button className="primary" onClick={() => direct(id)} disabled={busy}>
-            <MessageCircle size={18} />
-            发消息
-          </button>
+          <div className="social-flex">
+            <button className="primary" onClick={() => direct(id)} disabled={busy}>
+              <MessageCircle size={18} />
+              发消息
+            </button>
+            <button className="secondary" onClick={() => show({ kind: 'create', friendId: id })} disabled={busy || !friend}>
+              <Plus size={18} />
+              发起群聊
+            </button>
+          </div>
           <div className="social-flex">
             {(['like', 'egg'] as const).map((k) => {
               const q = p.quota?.[k],
@@ -1557,9 +1593,15 @@ function Picker({
   set: (s: number[]) => void
   exclude?: number[]
 }) {
-  const { data } = useSocial()
+  const { data, chat } = useSocial()
   const [query, find] = useState('')
-  const list = data?.friends.filter((f) => !exclude.includes(f.id)) || []
+  const blocked = new Set([...exclude, chat.me.id])
+  const list = data?.friends.filter((f) => {
+    if (f.id <= 0 || !f.name || f.bot || blocked.has(f.id)) return false
+    blocked.add(f.id)
+    return true
+  }) || []
+  const matches = list.filter((f) => (f.name + ' ' + f.note + ' ' + f.id).toLowerCase().includes(query.trim().toLowerCase()))
   const add = (id: number) => {
     if (chosen.length < 50 && list.some((f) => f.id === id) && !chosen.includes(id)) set([...chosen, id])
   }
@@ -1575,7 +1617,7 @@ function Picker({
         onDragLeave={leave}
         onDrop={(e) => {
           const id = readDrag(e, contactType)
-          if (id) add(id)
+          if (id && !e.currentTarget.closest('fieldset:disabled')) add(id)
         }}
       >
         {chosen.length ? (
@@ -1583,9 +1625,14 @@ function Picker({
             const f = list.find((u) => u.id === id)
             return (
               f && (
-                <button type="button" key={id} onClick={() => set(chosen.filter((v) => v !== id))}>
+                <button
+                  type="button"
+                  key={id}
+                  aria-label={t('移除') + ' ' + (f.note || f.name)}
+                  onClick={() => set(chosen.filter((v) => v !== id))}
+                >
                   <Avatar user={f} size={22} />
-                  {f.note || f.name}
+                  <span className="social-copy">{f.note || f.name}</span>
                   <X size={13} />
                 </button>
               )
@@ -1595,17 +1642,16 @@ function Picker({
           <small>选择或拖入好友，确认后发出邀请</small>
         )}
       </div>
-      {list.length > 6 && <SearchField value={query} change={find} placeholder="搜索好友" />}
+      <SearchField value={query} change={find} placeholder="搜索好友" />
       <div className="social-options social-scroll">
-        {list
-          .filter((f) => (f.name + ' ' + f.note).toLowerCase().includes(query.toLowerCase()))
-          .map((f) => (
+        {matches.map((f) => (
             <button
               type="button"
               className="social-card"
               key={f.id}
               draggable
               onDragStart={(e) => dragStart(e, contactType, f.id)}
+              disabled={chosen.length >= 50 && !chosen.includes(f.id)}
               aria-pressed={chosen.includes(f.id)}
               onClick={() => (chosen.includes(f.id) ? set(chosen.filter((n) => n !== f.id)) : add(f.id))}
             >
@@ -1614,34 +1660,57 @@ function Picker({
               {chosen.includes(f.id) && <Check size={16} />}
             </button>
           ))}
-        {!list.length && <small>暂无可邀请的好友</small>}
+        {!matches.length && <small>{list.length ? t('没有找到好友') : t('暂无可邀请的好友')}</small>}
       </div>
     </section>
   )
 }
-function GroupEditor({ group, cancel }: { group?: Group; cancel?: () => void }) {
-  const { run, busy, go, ask } = useSocial()
+function GroupCreator({ creation, friendId }: { creation: ReturnType<typeof useGroupCreation>; friendId?: number }) {
+  const { data, chat } = useSocial()
+  const { pending, message, busy, submit, action } = creation
+  const [history, change] = useState(pending?.payload.history || 'since')
+  const [chosen, choose] = useState<number[]>(pending?.payload.userIds || (friendId ? [friendId] : []))
+  const ids = chosen.filter((id) => id > 0 && id !== chat.me.id && data?.friends.some((f) => f.id === id && !!f.name && !f.bot))
+  const name = t('{name}的群聊').replace('{name}', () => chat.me.name)
+  return (
+    <div className="social-form group-creator">
+      <fieldset disabled={!!pending || busy}>
+        <Picker chosen={ids} set={choose} />
+        <details>
+          <summary>{history === 'all' ? t('全部群历史') : t('仅入群后的消息')}</summary>
+          <label>
+            新成员可见范围
+            <select value={history} onChange={(e) => change(e.target.value)}>
+              <option value="since">仅入群后的消息</option>
+              <option value="all">全部群历史</option>
+            </select>
+          </label>
+          <small>创建后不能更改历史范围</small>
+        </details>
+      </fieldset>
+      <div className="group-submit">
+        {message && <small role="status">{message}</small>}
+        <button className="primary" disabled={busy || !data || chat.status !== 'up'}
+          onClick={() => void submit({ name, history, userIds: ids })}>
+          {pending || busy || !ids.length ? action : t('创建并邀请 {n} 人').replace('{n}', number(ids.length))}
+        </button>
+      </div>
+    </div>
+  )
+}
+function GroupEditor({ group, cancel }: { group: Group; cancel: () => void }) {
+  const { run, busy } = useSocial()
   const [form, update] = useState(() => ({
-    name: group?.name || '',
-    intro: group?.intro || '',
-    announcement: group?.announcement || '',
-    cover: group?.cover ?? 0,
-    version: group?.version,
+    name: group.name,
+    intro: group.intro,
+    announcement: group.announcement,
+    cover: group.cover,
+    autoCover: !!group.faces,
+    version: group.version,
   }))
-  const [history, change] = useState('since'),
-    [chosen, choose] = useState<number[]>([])
-  const stale = group && group.version !== form.version
+  const stale = group.version !== form.version
   function save() {
-    if (group) void run('editGroup', { roomId: group.roomId, ...form }, cancel)
-    else {
-      const { name, cover, intro, announcement } = form
-      const create = () =>
-        void run('createGroup', { name, cover, intro, announcement, history, userIds: chosen }, (r) => {
-          if (r.roomId) go(r.roomId)
-        })
-      if (chosen.length) ask(t('确认创建群聊并邀请所选好友？'), create)
-      else create()
-    }
+    void run('editGroup', { roomId: group.roomId, ...form }, cancel)
   }
   return (
     <div className="social-form">
@@ -1654,13 +1723,17 @@ function GroupEditor({ group, cancel }: { group?: Group; cancel?: () => void }) 
           onChange={(e) => update({ ...form, name: e.target.value })}
         />
       </label>
+      <button className="secondary" aria-pressed={form.autoCover} onClick={() => update({ ...form, autoCover: true })}>
+        {form.autoCover && <Check size={16} />}
+        使用成员头像
+      </button>
       <div role="group" aria-label="群头像" className="social-covers">
         {Array.from({ length: 10 }, (_, cover) => (
           <button
             key={cover}
             aria-label={t('群头像') + ' ' + (cover + 1)}
-            aria-pressed={form.cover === cover}
-            onClick={() => update({ ...form, cover })}
+            aria-pressed={!form.autoCover && form.cover === cover}
+            onClick={() => update({ ...form, cover, autoCover: false })}
           >
             {groupFace(cover, 36)}
           </button>
@@ -1684,28 +1757,13 @@ function GroupEditor({ group, cancel }: { group?: Group; cancel?: () => void }) 
           onChange={(e) => update({ ...form, announcement: e.target.value })}
         />
       </label>
-      {!group && (
-        <>
-          <label>
-            新成员可见范围
-            <select value={history} onChange={(e) => change(e.target.value)}>
-              <option value="since">仅入群后的消息</option>
-              <option value="all">全部群历史</option>
-            </select>
-          </label>
-          <small>创建后不能更改历史范围</small>
-          <Picker chosen={chosen} set={choose} />
-        </>
-      )}
       {stale && <small>其他设备已更新，请取消后重试</small>}
       <div className="social-flex">
-        {cancel && (
-          <button className="secondary" onClick={cancel}>
-            取消
-          </button>
-        )}
+        <button className="secondary" onClick={cancel}>
+          取消
+        </button>
         <button className="primary" disabled={!!stale || busy || !form.name.trim()} onClick={save}>
-          {group ? t('保存') : t('创建群聊')}
+          {t('保存')}
         </button>
       </div>
     </div>
@@ -1779,7 +1837,7 @@ function GroupCard({ id, invite }: { id: number; invite?: number }) {
   return (
     <>
       <div className="social-person">
-        {groupFace(g.cover, 68)}
+        <GroupFace group={g} size={68} />
         <h3>{g.name}</h3>
         <small>
           {roles[g.role]} · {g.history === 'since' ? t('仅入群后的消息') : t('全部群历史')}

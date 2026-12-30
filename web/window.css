@@ -1,5 +1,5 @@
 html[data-native='windows'] .club-brand,
-html[data-native='windows'] .chat-header,
+html[data-native='windows'] .chat-drag,
 .window-grip {
   user-select: none;
   -webkit-app-region: drag;
@@ -8,17 +8,21 @@ html[data-native='windows'] .chat-header,
 .window-grip {
   position: fixed;
   z-index: 12;
-  inset: 4px 136px auto 4px;
+  inset: 6px 136px auto 6px;
   height: 32px;
 }
-html[data-native='windows'][data-mode='plaza'] .window-grip {
-  height: 12px;
+html[data-native='windows'][data-mode='plaza']:has(.chat-header) .window-grip {
+  display: none;
 }
 html[data-native='windows'] .chat-header {
-  padding-right: 155px;
+  padding-right: 150px;
+  user-select: none;
+}
+html[data-native='windows'] .chat-drag {
+  min-width: 24px;
 }
 html[data-native='windows'][data-mode='plaza'] .window-controls {
-  top: 22px;
+  top: 10px;
   padding-left: 10px;
   border-left: 1px solid var(--line);
 }
@@ -33,19 +37,21 @@ html[data-native='windows'] .head-tools,
 .window-controls {
   position: fixed;
   z-index: 13;
-  top: 4px;
-  right: 5px;
+  top: 7px;
+  right: 8px;
   display: flex;
   gap: 2px;
   color: var(--muted);
 }
 .window-controls button {
   width: 39px;
-  height: 31px;
+  height: 34px;
   border-radius: 9px;
   color: inherit;
+  touch-action: none;
 }
 .window-controls .lucide {
+  pointer-events: none;
   width: 16px;
   height: 16px;
   stroke-width: 1.7;
@@ -124,21 +130,20 @@ html[data-native='windows'] .head-tools,
   right: 0;
   cursor: nwse-resize;
 }
-@media (max-width: 890px) {
-  html[data-native='windows'] .chat-header {
-    padding-right: 149px;
-  }
-  html[data-native='windows'] .chat-heading .typing {
-    display: none;
-  }
-}
-@media (max-width: 660px) {
+@media (max-width: 659px) {
   html[data-native='windows'][data-mode='plaza'] .window-controls {
-    top: 4px;
+    top: 7px;
     border: 0;
   }
-  html[data-native='windows'] .chat-header {
-    padding: 36px 12px 0 14px;
-    min-height: 92px;
+  html[data-native='windows'][data-mode='plaza']:has(.chat-header) .window-grip {
+    display: block;
+    right: 146px;
+  }
+  html[data-native='windows'][data-mode='plaza'] .chat-header {
+    padding: 42px 6px 0;
+    min-height: 96px;
+  }
+  html[data-native='windows'] .chat-drag {
+    min-width: 0;
   }
 }

@@ -9,6 +9,10 @@ CREATE TABLE IF NOT EXISTS social_rooms (
  CHECK((kind='direct' AND low_id IS NOT NULL AND high_id IS NOT NULL AND low_id<high_id) OR (kind='group' AND low_id IS NULL AND high_id IS NULL)),
  UNIQUE(low_id,high_id)
 ) STRICT;
+-- Existing numeric covers (including 0) stay explicit until the owner opts in.
+CREATE TABLE IF NOT EXISTS social_auto_cover (
+ room_id INTEGER PRIMARY KEY REFERENCES social_rooms(room_id) ON DELETE CASCADE
+) STRICT;
 CREATE TABLE IF NOT EXISTS social_members (
  room_id INTEGER NOT NULL REFERENCES social_rooms(room_id) ON DELETE CASCADE,
  user_id INTEGER NOT NULL,

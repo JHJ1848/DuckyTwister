@@ -18,7 +18,7 @@ internal sealed class VaultFiles
     {
         if (!Categories.Contains(kind)) throw new ArgumentException();
         var path = Path.Combine(root, kind);
-        if (!Directory.Exists(path)) Directory.CreateDirectory(path);
+        if (!Directory.Exists(path)) throw new DirectoryNotFoundException();
         Check(path);
         return path;
     }
@@ -38,6 +38,80 @@ internal sealed class VaultFiles
     internal static Dictionary<string,long> Sizes(string root) =>
         Categories.ToDictionary(kind=>kind,kind=>Entries(root, kind).Sum(x=>x.Length));
 
+    private const string Pending = "pending-v1:";
+    private static bool IsPending(string tag) =>
+        tag.StartsWith(Pending, StringComparison.Ordinal) && IsHash(tag.Substring(Pending.Length));
+
+    private static (string Tag, string Mime) Header(BinaryReader reader)
+    {
+        if (reader.BaseStream.Length > Max + 65536 || reader.ReadInt32() != Magic) throw new InvalidDataException();
+        string tag = reader.ReadString(), mime = reader.ReadString();
+        if (tag.Length > 160 || mime.Length > 160 || tag.Contains("|") || mime.Contains("|"))
+            throw new InvalidDataException();
+        return (tag, mime);
+    }
+
+    private static byte[] Entropy(string account, string kind, string key, string tag, string mime) =>
+        Encoding.UTF8.GetBytes(account + "|" + kind + "|" + key + "|" + tag + "|" + mime);
+
+    private static byte[] ReadBody(BinaryReader reader, byte[] entropy) =>
+        ProtectedData.Unprotect(reader.ReadBytes((int)(reader.BaseStream.Length - reader.BaseStream.Position)),
+            entropy, DataProtectionScope.CurrentUser);
+
+    internal static string Validate(string path, string account,
+        List<(string Room, string ClientId)>? required = null)
+    {
+        string kind = Path.GetFileName(Path.GetDirectoryName(path)!);
+        string key = Path.GetFileNameWithoutExtension(path);
+        using var reader = new BinaryReader(File.OpenRead(path));
+        var (tag, mime) = Header(reader);
+        var body = ReadBody(reader, Entropy(account, kind, key, tag, mime));
+        if (key == State)
+        {
+            if (kind != "chats" || tag != "state-v1" || mime != "application/json") throw new InvalidDataException();
+            var json = new System.Web.Script.Serialization.JavaScriptSerializer { MaxJsonLength = Max };
+            var entries = json.Deserialize<string[][]>(new UTF8Encoding(false, true).GetString(body));
+            if (entries == null || entries.Any(pair => pair == null || pair.Length != 2 || pair.Any(x => x == null)))
+                throw new InvalidDataException();
+            if (required != null)
+            {
+                foreach (var pair in entries)
+                {
+                    var match = Regex.Match(pair[0], @"outbox:([0-9]+)\z");
+                    if (!match.Success) continue;
+                    var posts = json.Deserialize<Dictionary<string, object>[]>(pair[1]);
+                    if (posts == null) throw new InvalidDataException();
+                    foreach (var post in posts)
+                    {
+                        if (!post.TryGetValue("media", out var media) || media is not true ||
+                            (post.TryGetValue("missing", out var missing) && missing is true)) continue;
+                        if (!post.TryGetValue("clientId", out var id) || id is not string clientId)
+                            throw new InvalidDataException();
+                        required.Add((match.Groups[1].Value, clientId));
+                    }
+                }
+            }
+        }
+        return tag;
+    }
+
+    private static void DeletePending(string root, string account, string room, string key)
+    {
+        if ((room.Length > 0 && !IsHash(room)) || (key.Length > 0 && (!IsHash(key) || room.Length == 0)))
+            throw new ArgumentException();
+        foreach (var file in Entries(root, "files"))
+        {
+            if (key.Length > 0 && file.Name != key + ".bin") continue;
+            using (var reader = new BinaryReader(file.OpenRead()))
+            {
+                var (tag, _) = Header(reader);
+                if (!IsPending(tag) || (room.Length > 0 && tag != Pending + room)) continue;
+            }
+            Validate(file.FullName, account);
+            file.Delete();
+        }
+    }
+
     private static void Trim(string root, string kind, bool clear)
     {
         long left = kind == "files" ? 128L << 20 : 48L << 20;
@@ -45,10 +119,13 @@ internal sealed class VaultFiles
         foreach (var file in Entries(root,kind).OrderByDescending(f=>f.LastWriteTimeUtc))
         {
             if (file.Name == State+".bin") continue;
+            using (var reader = new BinaryReader(file.OpenRead()))
+            {
+                if (file.Length < 4 || reader.ReadInt32() != Magic) continue;
+                if (kind == "files" && IsPending(reader.ReadString())) continue;
+            }
             left -= file.Length;
             if (!clear && left >= 0 && --count >= 0) continue;
-            if (file.Length < 4) continue;
-            using (var r = new BinaryReader(file.OpenRead())) if (r.ReadInt32()!=Magic) continue;
             file.Delete();
         }
     }
@@ -63,22 +140,27 @@ internal sealed class VaultFiles
         string Field(string k) => args.TryGetValue(k,out var value) && value is string s ? s : "";
         int Number(string k) => args.TryGetValue(k,out var value) && value is int n ? n : -1;
         var key = Field("key");
+        if (action == "deletePending")
+        {
+            if (Field("scope") == "item" && !IsHash(key)) throw new ArgumentException();
+            if (Field("scope") == "room" && !IsHash(Field("room"))) throw new ArgumentException();
+            if (Field("scope") is not ("item" or "room" or "all")) throw new ArgumentException();
+            DeletePending(root, account, Field("room"), key);
+            return true;
+        }
         var kind = Field("category");
         if (!IsHash(key) || (key == State && kind != "chats")) throw new ArgumentException();
         var dir = Folder(root,kind);
         string file = Path.Combine(dir, key+".bin");
         if (File.Exists(file)) Check(file);
-        byte[] Entropy(string tag,string mime) => Encoding.UTF8.GetBytes(account+"|"+kind+"|"+key+"|"+tag+"|"+mime);
         if (action == "head" || action == "get")
         {
             if (!File.Exists(file)) return null;
             using var r = new BinaryReader(File.OpenRead(file));
-            if (r.BaseStream.Length > Max + 65536 || r.ReadInt32()!=Magic) throw new InvalidDataException();
-            string tag = r.ReadString(), mime = r.ReadString();
-            if (tag.Length>160 || mime.Length>160) throw new InvalidDataException();
+            var (tag, mime) = Header(r);
             if (action=="head") return new {tag,mime};
             if (tag!=Field("tag") || mime!=Field("mime")) return null;
-            return ProtectedData.Unprotect(r.ReadBytes((int)(r.BaseStream.Length-r.BaseStream.Position)),Entropy(tag,mime),DataProtectionScope.CurrentUser);
+            return ReadBody(r, Entropy(account, kind, key, tag, mime));
         }
         if (action!="put") throw new ArgumentException();
         string tx=Field("tx"), etag=Field("tag"), type=Field("mime");
@@ -99,7 +181,7 @@ internal sealed class VaultFiles
         if (buffer.Length!=total) return true;
         using var completed=buffer;
         buffer=null;
-        byte[] encrypted=ProtectedData.Protect(completed.ToArray(),Entropy(etag,type),DataProtectionScope.CurrentUser);
+        byte[] encrypted=ProtectedData.Protect(completed.ToArray(),Entropy(account, kind, key, etag, type),DataProtectionScope.CurrentUser);
         var temp=Path.Combine(dir,Guid.NewGuid().ToString("N")+".part");
         try
         {

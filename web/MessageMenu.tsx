@@ -23,61 +23,72 @@ export function useMessageMenu() {
   const [menu, setMenu] = useState<Target>()
   const timer = useRef(0)
   const blocked = useRef(0)
-  const down = useRef({ x: 0, y: 0 })
+  const down = useRef<{ x: number; y: number; pointer: number; anchor: Element } | null>(null)
   const cancel = useCallback(() => clearTimeout(timer.current), [])
-  const close = useCallback(() => {
+  const reset = useCallback(() => {
     cancel()
-    setMenu(undefined)
+    down.current?.anchor.classList.remove('swipe-ready')
+    down.current = null
   }, [cancel])
-  useEffect(() => cancel, [cancel])
+  const close = useCallback(() => {
+    reset()
+    setMenu(undefined)
+  }, [reset])
+  useEffect(() => {
+    window.addEventListener('blur', reset)
+    document.addEventListener('visibilitychange', reset)
+    return () => {
+      reset()
+      window.removeEventListener('blur', reset)
+      document.removeEventListener('visibilitychange', reset)
+    }
+  }, [reset])
   function bind(id: number, swipeReply: () => void) {
     return {
       tabIndex: 0,
       'aria-haspopup': 'menu' as const,
       'aria-expanded': menu?.id === id,
       onPointerDown: (e: React.PointerEvent) => {
-        cancel()
-        if (e.pointerType === 'mouse' || !e.isPrimary) return
-        if (e.clientX < 18 || e.clientX > innerWidth - 18) {
-          down.current.x = Infinity
-          return
-        }
-        const { clientX: x, clientY: y, currentTarget: anchor } = e
-        down.current = { x, y }
-        if ((e.target as Element).closest('input,audio')) {
-          down.current.x = Infinity
-          return
-        }
+        reset()
         blocked.current = 0
+        if (e.pointerType === 'mouse' || !e.isPrimary) return
+        if (e.clientX < 18 || e.clientX > innerWidth - 18) return
+        const { clientX: x, clientY: y, currentTarget: anchor } = e
+        if ((e.target as Element).closest('input,audio,textarea,[contenteditable]')) return
+        down.current = { x, y, anchor, pointer: e.pointerId }
         timer.current = window.setTimeout(() => {
+          if (!anchor.isConnected) return reset()
           blocked.current = Date.now() + 900
           setMenu({ id, x, y, anchor, keyboard: false })
         }, 480)
       },
       onPointerMove: (e: React.PointerEvent) => {
-        const delta = e.clientX - down.current.x
+        const start = down.current
+        if (!start || start.pointer !== e.pointerId || start.anchor !== e.currentTarget) return
+        const delta = e.clientX - start.x
+        const vertical = Math.abs(e.clientY - start.y)
+        if (vertical > 9 && vertical > Math.abs(delta)) return reset()
         e.currentTarget.classList.toggle(
           'swipe-ready',
-          e.pointerType === 'touch' && delta > 62 && Math.abs(e.clientY - down.current.y) < 30,
+          e.pointerType === 'touch' && delta > 62 && vertical < 30,
         )
-        if (Math.hypot(e.clientX - down.current.x, e.clientY - down.current.y) > 9) cancel()
+        if (Math.hypot(delta, vertical) > 9) cancel()
       },
       onPointerUp: (e: React.PointerEvent) => {
-        e.currentTarget.classList.remove('swipe-ready')
-        cancel()
+        const start = down.current
+        if (!start || start.pointer !== e.pointerId || start.anchor !== e.currentTarget) return
+        reset()
         if (e.pointerType !== 'touch' || !e.isPrimary || menu || blocked.current > Date.now()) return
-        if (e.clientX - down.current.x > 62 && Math.abs(e.clientY - down.current.y) < 30) {
+        if (e.clientX - start.x > 62 && Math.abs(e.clientY - start.y) < 30) {
           blocked.current = Date.now() + 450
           swipeReply()
         }
       },
-      onPointerCancel: (e: React.PointerEvent) => {
-        cancel()
-        e.currentTarget.classList.remove('swipe-ready')
-      },
+      onPointerCancel: reset,
+      onLostPointerCapture: reset,
       onContextMenu: (e: React.MouseEvent) => {
         e.preventDefault()
-        cancel()
+        reset()
         if (e.button !== 2) blocked.current = Date.now() + 900
         setMenu({ id, x: e.clientX, y: e.clientY, anchor: e.currentTarget, keyboard: false })
       },

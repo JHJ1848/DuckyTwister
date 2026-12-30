@@ -142,12 +142,11 @@ export function createLifecycle(
   const quantity = `${imageBytes}+coalesce(length(v.data),0)+coalesce(a.bytes,0)`
   function usage(uid) {
     const own = uid !== undefined
-    const media =
-      sql(`SELECT sum(${imageBytes}+CASE WHEN a.kind='original' THEN a.bytes ELSE 0 END) images,
+    const media = sql(`SELECT sum(${imageBytes}+CASE WHEN a.kind='original' THEN a.bytes ELSE 0 END) images,
     sum(CASE WHEN a.kind='file' THEN a.bytes ELSE 0 END) files,sum(coalesce(length(v.data),0)) voice,
     sum(length(CAST(m.text AS blob))) text ${parts} WHERE m.recalled=0 ${own ? 'AND m.user_id=?' : ''}`).get(
-        ...(own ? [uid] : []),
-      )
+      ...(own ? [uid] : []),
+    )
     const avatars = sql('SELECT sum(length(data)) n FROM avatars' + (own ? ' WHERE user_id=?' : '')).get(
       ...(own ? [uid] : []),
     ).n
@@ -210,16 +209,19 @@ export function createLifecycle(
   const hasMedia =
     '(a.message_id IS NOT NULL OR v.message_id IS NOT NULL OR i.message_id IS NOT NULL OR s.asset_id IS NOT NULL)'
   const due = `CASE WHEN ${hasMedia} THEN min(${mediaExpiry},${expires}) ELSE ${expires} END`
-  function items(uid) {
-    const rows =
-      sql(`SELECT m.id,m.room_id AS roomId,m.created_at AS createdAt, ${due} AS expiresAt, ${quantity} AS bytes,
+  function items(uid, cursor = null) {
+    const rows = sql(`SELECT m.id,m.room_id AS roomId,m.created_at AS createdAt,
+    ${cursor === null ? '' : "substr(coalesce(nullif(m.text,''),a.name,''),1,72) AS summary,"}
+    ${due} AS expiresAt, ${quantity} AS bytes,
     CASE WHEN a.kind='file' THEN 'files' WHEN v.message_id IS NOT NULL THEN 'voice' WHEN s.asset_id IS NOT NULL THEN 'stickers'
     WHEN i.message_id IS NOT NULL THEN 'images' ELSE 'text' END AS kind
     ${parts} JOIN members b ON b.user_id=m.user_id AND b.room_id=m.room_id LEFT JOIN social_members sm ON sm.user_id=b.user_id AND sm.room_id=b.room_id
-    WHERE m.user_id=? AND m.recalled=0 AND m.id>coalesce(sm.floor,0) ORDER BY ${rules.enabled ? 'expiresAt,m.id' : 'm.id DESC'} LIMIT 40`).all(
-        uid,
-      )
-    return rows.flatMap((row) => {
+    WHERE m.user_id=? AND m.recalled=0 AND m.id>coalesce(sm.floor,0)
+    ${cursor === null ? 'ORDER BY ' + (rules.enabled ? 'expiresAt,m.id' : 'm.id DESC') : 'AND m.id < ? ORDER BY m.id DESC'} LIMIT 40`).all(
+      uid,
+      ...(cursor === null ? [] : [cursor]),
+    )
+    const visible = rows.flatMap((row) => {
       try {
         store.requireMessage(row.roomId, row.id, uid)
         return [{ ...row, expiresAt: rules.enabled ? row.expiresAt : null }]
@@ -227,6 +229,7 @@ export function createLifecycle(
         return []
       }
     })
+    return cursor === null ? visible : { items: visible, before: rows.length === 40 ? rows.at(-1).id : null }
   }
   function plan(at) {
     const rows =
@@ -312,17 +315,19 @@ export function createLifecycle(
   }
   async function management({ action, uid, method, readJson, live, rate }) {
     rate('privacy:' + uid, action === 'export' ? 400 : 80)
-    if (action === 'data' && method === 'GET')
+    if ((action === 'data' || action === 'overview') && method === 'GET')
       return {
         rules,
         usage: usage(uid),
         daily: usedDaily(uid),
-        items: items(uid),
+        items: action === 'data' ? items(uid) : [],
         records: documentsFor(uid),
         admin: moderation.isModerator(uid) ? admin() : null,
       }
     check(method === 'POST', '无此操作', 404)
     const body = await readJson()
+    if (action === 'messages')
+      return items(uid, body.before == null ? Number.MAX_SAFE_INTEGER : numberId(body.before))
     if (action === 'export') {
       const after = body.after === undefined || body.after === 0 ? 0 : numberId(body.after)
       const batch =

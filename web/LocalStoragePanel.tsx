@@ -12,14 +12,19 @@ import {
   Trash2,
 } from 'lucide-react'
 import { getLocale, t } from './i18n'
-import { vaultAction, type VaultStatus } from './localVault'
+import {
+  cancelVaultMigration,
+  vaultAction,
+  vaultSupported,
+  type VaultAction as Action,
+  type VaultStatus,
+} from './localVault'
 import { Dialog, IconButton, Spinner } from './ui'
 import './localStoragePanel.css'
 
-type Action = 'status' | 'choose' | 'reset' | 'clean' | 'purge'
-type Confirmation = { action: 'clean'; path: string } | { action: 'reset' | 'purge' }
+type Confirmation = { action: 'clean'; path: string } | { action: 'move' | 'purge' }
 type Progress = { stage: string; done: number; total: number }
-type Props = { account: string; close: () => void; back: () => void }
+type Props = { account: string; close: () => void; back: () => void; onMigrated: () => void }
 const categories = [
   ['chats', () => t('聊天记录'), MessageCircle],
   ['images', () => t('图片'), Image],
@@ -39,6 +44,10 @@ function amount(bytes: number) {
 function issue(e: unknown) {
   const code = e instanceof Error ? e.message : ''
   switch (code) {
+    case 'MISSING_ATTACHMENT':
+      return t('有待发附件尚未保存，请稍后重试。若附件已失效，请在会话中重新选择或移除。')
+    case 'STALE':
+      return t('迁移预览已失效，请重新选择目录。')
     case 'SPACE':
       return t('目标磁盘空间不足，请腾出空间或选择其他目录。')
     case 'UNAVAILABLE':
@@ -59,10 +68,14 @@ function issue(e: unknown) {
 function activity(action: Action, stage?: string) {
   if (stage === 'copy') return t('正在复制数据')
   if (stage === 'verify') return t('正在校验文件')
+  if (stage === 'inspect') return t('正在检查加密数据')
   if (stage === 'switch') return t('正在切换目录')
   if (action === 'status') return t('正在计算本机用量')
   if (action === 'clean' || action === 'purge') return t('正在清理')
-  return action === 'choose' ? t('请选择目标目录') : t('正在恢复默认位置')
+  if (action === 'move') return t('正在准备迁移')
+  if (action === 'open') return t('正在打开目录')
+  if (action === 'relocate') return t('请选择原数据目录')
+  return action === 'browse' ? t('请选择目标目录') : t('正在检查目标目录')
 }
 
 function Usage({ sizes }: { sizes: VaultStatus['sizes'] }) {
@@ -90,12 +103,72 @@ function Usage({ sizes }: { sizes: VaultStatus['sizes'] }) {
   )
 }
 
-export function LocalStoragePanel({ account, close, back }: Props) {
+export function VaultRecovery({
+  account,
+  retry,
+  logout,
+}: {
+  account: string
+  retry: () => void
+  logout: () => void
+}) {
+  const [busy, setBusy] = useState(false)
+  const [error, fail] = useState('')
+  async function reconnect() {
+    setBusy(true)
+    fail('')
+    try {
+      await vaultAction(account, 'relocate', () => {})
+      retry()
+    } catch (e) {
+      if (!(e instanceof Error && e.name === 'AbortError')) fail(issue(e))
+    } finally {
+      setBusy(false)
+    }
+  }
+  return (
+    <main className="blank restore vault-recovery">
+      <h2>无法读取本地数据</h2>
+      <p>请接回原磁盘后重试。若盘符或上级目录已变更，请重新定位原来的 DuckyTwister-… 文件夹。</p>
+      {error && <p role="alert">{error}</p>}
+      <button className="primary" disabled={busy} onClick={retry}>
+        重试
+      </button>
+      <button className="secondary" disabled={busy} onClick={() => void reconnect()}>
+        重新定位
+      </button>
+      <button className="text-btn" disabled={busy} onClick={logout}>
+        退出登录
+      </button>
+    </main>
+  )
+}
+
+export function LocalStoragePanel(props: Props) {
+  if (!vaultSupported)
+    return (
+      <Dialog title={t('存储与数据')} close={props.close} back={props.back} className="vault-panel">
+        <div className="panel-body">
+          <h3>本地数据目录</h3>
+          <p>
+            此设备由系统管理应用或浏览器存储，无法更改数据目录。Windows 桌面端的目录设置仅在该安装实例生效。
+          </p>
+          <p>如需清理临时媒体，请前往“隐私与数据”。</p>
+        </div>
+      </Dialog>
+    )
+  return <WindowsStorage {...props} />
+}
+
+function WindowsStorage({ account, close, back, onMigrated }: Props) {
+  const [pathInput, setPathInput] = useState('')
+  const [cancelling, setCancelling] = useState(false)
   const [data, setData] = useState<VaultStatus>()
   const [busy, setBusy] = useState<Action>()
   const [progress, setProgress] = useState<Progress>()
   const [confirm, setConfirm] = useState<Confirmation>()
   const [error, fail] = useState('')
+  const [unavailable, setUnavailable] = useState(false)
   const [notice, report] = useState('')
   const locked = useRef(false),
     runId = useRef(0)
@@ -105,6 +178,8 @@ export function LocalStoragePanel({ account, close, back }: Props) {
     locked.current = true
     const seq = ++runId.current
     setBusy(action)
+    setUnavailable(false)
+    setCancelling(false)
     setProgress(undefined)
     setConfirm(undefined)
     fail('')
@@ -120,14 +195,23 @@ export function LocalStoragePanel({ account, close, back }: Props) {
       )
       if (seq !== runId.current) return
       setData(result)
-      if (action === 'choose' || action === 'reset') {
+      if (result.plan) setConfirm({ action: 'move' })
+      else if (action === 'relocate') {
+        onMigrated()
+        report(t('已重新连接原数据目录。'))
+      } else if (action === 'move') {
+        setPathInput('')
+        onMigrated()
         report(result.root === data?.root ? t('存储位置未更改') : t('迁移完成，正在使用新目录。'))
       } else if (action === 'clean') report(t('旧副本已清理'))
       else if (action === 'purge') report(t('已清理本机缓存'))
     } catch (e) {
       if (seq !== runId.current) return
       if (e instanceof Error && e.name === 'AbortError') report(t('存储位置未更改'))
-      else fail(issue(e))
+      else {
+        setUnavailable(action === 'status' || action === 'relocate' || action === 'open')
+        fail(issue(e))
+      }
     } finally {
       if (seq === runId.current) {
         locked.current = false
@@ -152,41 +236,62 @@ export function LocalStoragePanel({ account, close, back }: Props) {
     setConfirm(next)
   }
   function leave(fn: () => void) {
+    if (busy === 'move') return
     if (confirm) setConfirm(undefined)
     else fn()
   }
   const working = !!busy,
     atDefault = data && data.root.toLowerCase() === data.defaultRoot.toLowerCase()
   const percent =
-    progress && progress.total > 0
+    progress && progress.stage !== 'inspect' && progress.total > 0
       ? Math.min(100, Math.max(0, Math.floor((progress.done / progress.total) * 100)))
       : undefined
   const check = (kind: Confirmation['action'], path?: string) => {
     if (confirm?.action !== kind || (confirm.action === 'clean' && confirm.path !== path)) return null
-    const reset = kind === 'reset'
+    const plan = kind === 'move' ? data?.plan : undefined
     return (
       <section className="vault-confirm" role="group" aria-label={t('请确认')}>
-        <p>
-          {reset
-            ? t('将本账号的数据迁回默认位置，原目录保留为旧副本。')
-            : kind === 'purge'
+        {plan ? (
+          <>
+            <h3>确认迁移本地数据</h3>
+            <p>当前目录</p>
+            <bdi dir="ltr">{plan.source}</bdi>
+            <p>目标目录</p>
+            <bdi dir="ltr">{plan.target}</bdi>
+            <p>
+              预计 {amount(plan.bytes)}，目标磁盘可用 {amount(plan.free)}。
+            </p>
+            <p>
+              迁移此账号的文字草稿、待发消息及已保存的附件、收藏、阅读位置、最近搜索和已缓存的聊天记录与媒体。无需重启，原目录保留为旧副本。
+            </p>
+            <p>登录信息、偏好设置、另存的文件、云端及其他设备的数据保持原位。</p>
+          </>
+        ) : (
+          <p>
+            {kind === 'purge'
               ? t('仅清理当前目录的历史和媒体缓存。草稿、待发送内容、设置和旧副本都会保留。')
               : t('确认清理此目录中本账号的旧副本？清理后无法撤销。')}
-        </p>
-        {reset && <bdi dir="ltr">{data?.defaultRoot}</bdi>}
+          </p>
+        )}
         <div className="vault-actions">
           <button type="button" autoFocus className="secondary" onClick={() => setConfirm(undefined)}>
             取消
           </button>
-          <button type="button" className="primary" onClick={() => void execute(kind, path)}>
-            {reset ? t('确认迁移') : t('确认清理')}
+          <button type="button" className="primary" onClick={() => void execute(kind, plan?.token ?? path)}>
+            {plan ? t('确认迁移') : t('确认清理')}
           </button>
         </div>
       </section>
     )
   }
   return (
-    <Dialog title={t('存储与数据')} close={() => leave(close)} back={() => leave(back)} className="vault-panel">
+    <Dialog
+      locked={busy === 'move'}
+      title={t('存储与数据')}
+      close={() => leave(close)}
+      back={() => leave(back)}
+      className="vault-panel"
+    >
       <div className="panel-body">
         <div className="vault-heading">
           <h3>当前账号的本机用量</h3>
@@ -203,12 +308,31 @@ export function LocalStoragePanel({ account, close, back }: Props) {
                 <span>{activity(busy, progress?.stage)}</span>
                 {percent !== undefined && <b>{percent}%</b>}
               </div>
-              {progress && <progress aria-label={activity(busy, progress.stage)} max={100} value={percent} />}
+              {busy === 'move' && data?.plan && progress && progress.stage !== 'switch' && (
+                <button
+                  className="text-btn"
+                  disabled={cancelling}
+                  onClick={() => {
+                    setCancelling(true)
+                    void cancelVaultMigration(account, data.plan!.token).catch(() => setCancelling(false))
+                  }}
+                >
+                  {cancelling ? t('正在取消') : t('取消迁移')}
+                </button>
+              )}
+              {progress && progress.stage !== 'inspect' && (
+                <progress aria-label={activity(busy, progress.stage)} max={100} value={percent} />
+              )}
             </>
           ) : error ? (
             <div>
               <CircleAlert size={18} />
               <span>{error}</span>
+              {unavailable && (
+                <button className="text-btn" onClick={() => void execute('relocate')}>
+                  重新定位
+                </button>
+              )}
               <button className="text-btn" onClick={() => void execute('status')}>
                 刷新
               </button>
@@ -223,38 +347,60 @@ export function LocalStoragePanel({ account, close, back }: Props) {
         {data && (
           <>
             <div className="vault-location">
-              <h3>存储位置</h3>
+              <div className="vault-heading">
+                <h3>本地数据目录</h3>
+                <button
+                  className="text-btn"
+                  disabled={working || !!confirm}
+                  onClick={() => void execute('open')}
+                >
+                  打开目录
+                </button>
+              </div>
               <bdi dir="ltr">{data.root}</bdi>
+              {Number.isFinite(data.free) && <p>磁盘可用 {amount(data.free)}</p>}
+              <label className="vault-path">
+                <span>更改目录</span>
+                <input
+                  value={pathInput}
+                  dir="ltr"
+                  disabled={working || !!confirm}
+                  onChange={(event) => setPathInput(event.target.value)}
+                  placeholder={t('输入已有文件夹路径，或点击选择目录')}
+                />
+              </label>
               <div className="vault-actions">
                 <button
                   type="button"
                   className="primary"
-                  disabled={working || !!confirm || !!error}
-                  onClick={() => void execute('choose')}
+                  disabled={working || !!confirm || unavailable}
+                  onClick={() =>
+                    void (pathInput.trim() ? execute('preview', pathInput.trim()) : execute('browse'))
+                  }
                 >
                   <FolderOpen size={16} />
-                  选择目录
+                  {pathInput.trim() ? t('检查目录') : t('选择目录')}
                 </button>
                 <button
                   type="button"
                   className="secondary"
-                  disabled={working || !!confirm || !!error || atDefault}
-                  onClick={() => ask({ action: 'reset' })}
+                  disabled={working || !!confirm || unavailable || atDefault}
+                  onClick={() => void execute('default')}
                 >
                   <RotateCcw size={15} />
                   恢复默认位置
                 </button>
               </div>
-              {check('reset')}
+              {check('move')}
               <p>
-                仅迁移本账号在此设备上的受管数据。云端记录、WebView2 登录与偏好设置、自己另存的文件均不移动。
+                仅影响此安装中的当前账号。聊天记录和媒体仅含已缓存内容，读取时需联网核实权限。另存文件不会移动。
               </p>
             </div>
             <div className="vault-purge">
               <button
                 type="button"
                 className="secondary"
-                disabled={working || !!confirm || !!error}
+                disabled={working || !!confirm || unavailable}
                 onClick={() => ask({ action: 'purge' })}
               >
                 <Trash2 size={15} />

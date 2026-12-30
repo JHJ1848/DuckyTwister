@@ -2,6 +2,8 @@
 
 适用于 Linux amd64 上的 Docker Engine 或 Docker Desktop Linux 容器，要求 Compose v2、Python 3.10+、SQLite 3.37+。在运行 Docker 的宿主机、含 `compose.yaml` 的目录执行。Windows 命令可将 `python3` 改为 `python -X utf8`，私有目录换成受限 NTFS 路径。只更新 chat，Tibo 和 X 仍用原有独立镜像。任何镜像首次运行前均须核实发布者与来源。
 
+聊天服务单独升级时，可追加 `--keep-independent` 和实际使用的 `--overlay` 参数。工具只允许保留所选 Compose 配置内、未挂载聊天数据卷的独立服务。仍需停止对聊天入口的写入并保留备份。升级只重建 chat，不修改其他容器或其数据。升级完成后，使用与新版本匹配的工具包与 image-tag.txt 进行后续导出。
+
 ## 一次配置
 
 - 继续使用原项目名、私有环境文件、updates 目录和反代。将密钥放在只允许管理员访问的 private 目录，环境文件设为 0600。备份目录须在仓库、发行目录、网站目录和同步盘之外，建议使用加密磁盘，权限 0700。Windows 须另外设置私有 ACL。保留旧镜像所在的离线包和宿主机配置。

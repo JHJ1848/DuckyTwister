@@ -514,6 +514,7 @@ public final class MainActivity extends Activity {
     }
 
     @Override protected void onPause() {
+        if (files != null) files.pauseUpdate();
         resumed = false;
         gestureDeadline = 0;
         audioHandler.removeCallbacks(refreshAudioState);

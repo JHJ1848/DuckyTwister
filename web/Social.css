@@ -237,9 +237,13 @@
   width: 100%;
 }
 .social-pin-zone {
+  display: none;
   font-size: 11px;
   min-height: 27px;
   gap: 4px;
+}
+[data-pin-drag] .roster .social-pin-zone {
+  display: flex;
 }
 .social-pin-zone small {
   font-size: 10px;
@@ -704,6 +708,63 @@
 }
 .roster .social-tools .tab-create {
   display: none;
+}
+.roster > .social-shortcuts {
+  padding: 6px 10px 0;
+}
+.roster > .social-shortcuts > button {
+  min-height: 32px;
+  background: transparent;
+  font-weight: 500;
+}
+.roster .social-rail {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  grid-template-rows: auto auto auto minmax(0, 1fr);
+  gap: 6px 4px;
+  padding: 6px 10px 0;
+}
+.roster .social-nav {
+  grid-column: 1 / -1;
+}
+.roster .social-nav .icon-btn {
+  height: 36px;
+  gap: 1px;
+}
+.roster .social-nav .icon-btn svg {
+  width: 17px;
+  height: 17px;
+}
+.roster .social-tools {
+  grid-area: 2 / 2;
+  padding: 0;
+}
+.roster .social-tools strong {
+  display: none;
+}
+.roster .social-rail > .search-box {
+  grid-area: 2 / 1;
+  padding-inline: 9px 4px;
+  gap: 5px;
+  height: 35px;
+  min-height: 35px;
+}
+.roster .social-rail > .text-btn {
+  grid-area: 3 / 1 / 4 / -1;
+}
+.roster .social-scroll {
+  grid-area: 4 / 1 / 5 / -1;
+}
+.roster .social-rail:not(:has(> .text-btn)) .social-scroll {
+  grid-row-start: 3;
+}
+.roster .social-rail:not(:has(> .search-box)) .social-tools {
+  display: none;
+}
+@media (min-width: 760px) and (max-width: 890px) {
+  .shell .head-tools {
+    gap: 1px;
+  }
 }
 @media (max-width: 379px) {
   .chat-header .social-new svg {

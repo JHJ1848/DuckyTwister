@@ -145,7 +145,7 @@ export function useRooms(client: Client, exit: () => void, notice: (s: string) =
     }
   }, [client])
   const activate = useCallback(
-    (id: number) => {
+    (id: number, initialMembers?: Member[]) => {
       if (roomId.current !== id) {
         ++roster.current
         setMembers(undefined)
@@ -155,7 +155,8 @@ export function useRooms(client: Client, exit: () => void, notice: (s: string) =
         select(id)
       }
       link.current?.focus(id)
-      void reloadMembers()
+      if (initialMembers) setMembers(initialMembers)
+      else void reloadMembers()
     },
     [reloadMembers, resetTyping],
   )
@@ -224,6 +225,19 @@ export function useRooms(client: Client, exit: () => void, notice: (s: string) =
       if (seq === ask.current && alive.current) setLoading(false)
     }
   }, [client, activate, reloadMembers])
+  const openCreatedGroup = useCallback(
+    async (id: number, stillHere: () => boolean) => {
+      const n = ++intent.current
+      const { room, members } = await client.info(id)
+      if (!alive.current || n !== intent.current || !stillHere()) return false
+      if (room?.id !== id || room.kind !== 'group') throw Error('会话不可用')
+      // The social event refreshes the directory separately. Don't block on a full list or fetch members twice.
+      setRooms((old) => (old.some((r) => r.id === id) ? old : [room, ...old]))
+      activate(id, members)
+      return true
+    },
+    [client, activate],
+  )
   const switchRoom = useCallback(
     async (id: number) => {
       const n = ++intent.current
@@ -527,6 +541,7 @@ export function useRooms(client: Client, exit: () => void, notice: (s: string) =
       [rooms, cutoffs],
     ),
     switchRoom,
+    openCreatedGroup,
     localCutoff: cutoffs[selected] || 0,
     members,
     status,

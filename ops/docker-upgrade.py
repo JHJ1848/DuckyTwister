@@ -146,8 +146,16 @@ def upgrade(args, ref, target_id, target_version, source_id, backup):
     volume = config['volumes']['chatdata']['name']
     require(re.fullmatch(re.escape(project) + r'_chatdata(?:_[0-9a-f]{32})?', volume) and
             mounted(old) == volume and writers(volume) == [old], '源卷或写入者不符')
-    require(docker('ps', '-q', '--no-trunc', '--filter', 'label=com.docker.compose.project=' + project) == old,
-            '请先停止同项目的其他服务')
+    running = set(docker('ps', '-q', '--no-trunc', '--filter',
+                         'label=com.docker.compose.project=' + project).splitlines())
+    require(old in running, '聊天容器未运行')
+    for other in running - {old}:
+        name = inspect('container', other, '{{index .Config.Labels "com.docker.compose.service"}}')
+        mounts = json.loads(inspect('container', other, '{{json .Mounts}}'))
+        require(args.keep_independent and name in config['services'] and
+                name in ('tibo', 'tibo-egress', 'x-relay') and
+                not any(entry.get('Name') == volume for entry in mounts),
+                '请先停止同项目的其他服务，或确认独立服务不挂载聊天卷')
     old_env = dict(entry.split('=', 1) for entry in json.loads(inspect('container', old, '{{json .Config.Env}}')))
     expected = service['environment']
     require(all(old_env.get(key) == value for key, value in expected.items()) and
@@ -228,6 +236,8 @@ def main():
     parser.add_argument('--env-file', type=Path, required=True)
     parser.add_argument('--backup-dir', type=Path, required=True)
     parser.add_argument('--overlay', action='append', default=[], choices=['tibo', 'model', 'tibo-egress', 'x'])
+    parser.add_argument('--keep-independent', action='store_true',
+                        help='保留指定 overlay 中不挂载聊天卷的独立服务，仅重建 chat')
     parser.add_argument('--timeout', type=int, default=45)
     parser.add_argument('--maintenance', action='store_true', required=True, help='确认反代已停流且其他写入已停止')
     args = parser.parse_args()
