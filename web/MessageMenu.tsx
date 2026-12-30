@@ -2,6 +2,7 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react
 import {
   AtSign,
   MessagesSquare,
+  MessageSquarePlus,
   ArrowLeft,
   Bookmark,
   ChevronRight,
@@ -12,7 +13,7 @@ import {
   ShieldBan,
   Undo2,
 } from 'lucide-react'
-import { copy, errorText, type Message } from './model'
+import { uuid, copy, errorText, type Message } from './model'
 import { birdFile, birdName } from './Sticker'
 import { getLocale } from './i18n'
 import type { Rooms } from './useRooms'
@@ -37,6 +38,10 @@ export function useMessageMenu() {
       onPointerDown: (e: React.PointerEvent) => {
         cancel()
         if (e.pointerType === 'mouse' || !e.isPrimary) return
+        if (e.clientX < 18 || e.clientX > innerWidth - 18) {
+          down.current.x = Infinity
+          return
+        }
         const { clientX: x, clientY: y, currentTarget: anchor } = e
         down.current = { x, y }
         if ((e.target as Element).closest('input,audio')) {
@@ -50,9 +55,15 @@ export function useMessageMenu() {
         }, 480)
       },
       onPointerMove: (e: React.PointerEvent) => {
+        const delta = e.clientX - down.current.x
+        e.currentTarget.classList.toggle(
+          'swipe-ready',
+          e.pointerType === 'touch' && delta > 62 && Math.abs(e.clientY - down.current.y) < 30,
+        )
         if (Math.hypot(e.clientX - down.current.x, e.clientY - down.current.y) > 9) cancel()
       },
       onPointerUp: (e: React.PointerEvent) => {
+        e.currentTarget.classList.remove('swipe-ready')
         cancel()
         if (e.pointerType !== 'touch' || !e.isPrimary || menu || blocked.current > Date.now()) return
         if (e.clientX - down.current.x > 62 && Math.abs(e.clientY - down.current.y) < 30) {
@@ -60,7 +71,10 @@ export function useMessageMenu() {
           swipeReply()
         }
       },
-      onPointerCancel: cancel,
+      onPointerCancel: (e: React.PointerEvent) => {
+        cancel()
+        e.currentTarget.classList.remove('swipe-ready')
+      },
       onContextMenu: (e: React.MouseEvent) => {
         e.preventDefault()
         cancel()
@@ -113,8 +127,16 @@ export function MessageMenu({
     fail('')
     try {
       if (reason) {
-        await chat.client.report(message, reason)
-        chat.notice('举报已提交给广场管理员')
+        if (chat.active?.kind === 'group')
+          await chat.client.social('/social', {
+            action: 'report',
+            clientId: uuid(),
+            roomId: message.roomId,
+            messageId: message.id,
+            reason,
+          })
+        else await chat.client.report(message, reason)
+        chat.notice('举报已提交')
       } else await chat.block(message.user.id, true)
       close()
     } catch (e) {
@@ -254,6 +276,23 @@ export function MessageMenu({
             <Reply />
             回复
           </button>
+          {chat.client.imV5 &&
+            !message.user.bot &&
+            !message.voice &&
+            !message.expired &&
+            !message.stickerId &&
+            !message.officialSticker && (
+              <button
+                role="menuitem"
+                onClick={() => {
+                  close()
+                  window.dispatchEvent(new CustomEvent('ducky-share', { detail: { messageId: message.id } }))
+                }}
+              >
+                <MessagesSquare />
+                分享至会话
+              </button>
+            )}
           {chat.client.imV2 && (
             <>
               {message.user.id !== chat.me.id && (
@@ -326,12 +365,37 @@ export function MessageMenu({
             <Bookmark fill={star ? 'currentColor' : 'none'} />
             {star ? '取消收藏' : '收藏'}
           </button>
+          <button
+            role="menuitem"
+            onClick={() => {
+              close()
+              // Feedback is intentionally detached from the message and its author.
+              window.dispatchEvent(new Event('ducky-feedback'))
+            }}
+          >
+            <MessageSquarePlus />
+            反馈问题
+          </button>
           {message.user.id !== chat.me.id ? (
             <>
-              <button role="menuitem" onClick={() => setStep('report')}>
-                <Flag />
-                举报
-              </button>
+              {chat.active?.kind === 'group' && chat.active.role !== 'member' && (
+                <button
+                  role="menuitem"
+                  onClick={() => {
+                    close()
+                    recall()
+                  }}
+                >
+                  <Undo2 />
+                  撤回
+                </button>
+              )}
+              {chat.active?.kind !== 'direct' && (
+                <button role="menuitem" onClick={() => setStep('report')}>
+                  <Flag />
+                  举报
+                </button>
+              )}
               <button role="menuitem" onClick={() => setStep('block')}>
                 <ShieldBan />
                 屏蔽

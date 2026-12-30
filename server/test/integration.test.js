@@ -96,7 +96,7 @@ async function fixture(t, options = {}) {
       if ([403,429].includes(status)) return request('/register', null, {name,password,...extra}, 'POST', status)
       const email = randomUUID()+'@example.org'
       await request('/registration/email-code', null, {email, invite:extra.invite}, 'POST', 202)
-      return request('/register', null, { name, password, email, code:inbox.get(email), avatar: 0, gender: 'private', ...extra }, 'POST', status)
+      return request('/register', null, { consent:(await request('/privacy/policy')).consent, name, password, email, code:inbox.get(email), avatar: 0, gender: 'private', ...extra }, 'POST', status)
     },
     room: async token => (await request('/rooms', token)).rooms[0],
   }
@@ -661,7 +661,9 @@ test('单向屏蔽作用于名单、头像、图文、实时引用、搜索、�
     await request(endpoint, a.token, undefined, 'GET', 404)
   }
   for (const suffix of ['?q=' + encodeURIComponent('隐藏内容'), '?images=1', '?ids=' + original.id]) {
-    assert.deepEqual(await request(messages + suffix, a.token), { messages: [], more: false })
+    assert.deepEqual(await request(messages + suffix, a.token), {
+      messages: [], more: false, ...(suffix === '?images=1' && { micro: true }),
+    })
   }
   const page = await request(messages + '?after=0', a.token)
   assert.deepEqual(page.messages.map(m => [m.id, m.replyTo]), [[mine.id, null], [publicReply.id, null]])

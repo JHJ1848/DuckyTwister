@@ -1,20 +1,22 @@
 import { brand, getLocale } from './i18n'
 import { Language } from './Language'
 import { useState, useEffect, useLayoutEffect, useRef } from 'react'
-import { ArrowLeft, ArrowRight, Eye, EyeOff } from 'lucide-react'
+import { RefreshCw, ArrowLeft, ArrowRight, Eye, EyeOff } from 'lucide-react'
 import { cache, defaultServer, errorText, production, type Session } from './model'
 import { RequestError, enter, resetPassword, sendEmailCode, sendResetCode, Remote } from './remote'
 import { AvatarClient, IconButton, Logo, Spinner } from './ui'
 import { PrivacyNotice, ProfileFields, initialDetails, validDetails } from './Profile'
+import { ConsentFields } from './PrivacyConsent'
 import { setWindowMode } from './WindowChrome'
 
 type Props = {
+  updates?: () => void
   login: (s: Session, remember: boolean) => void
   issue: string
   existing?: Session
   cancel: () => void
 }
-export function Access({ login, issue, existing, cancel }: Props) {
+export function Access({ login, issue, existing, cancel, updates }: Props) {
   const user = existing?.user
   const [client] = useState(() => (existing ? new Remote({ ...existing, base: defaultServer }) : undefined))
   const [gate, setGate] = useState('open')
@@ -30,6 +32,8 @@ export function Access({ login, issue, existing, cancel }: Props) {
   const [name, setName] = useState('')
   const [details, fill] = useState(() => initialDetails(user))
   const [cropping, setCropping] = useState(false)
+  const [consent, agree] = useState<Record<string, string>>()
+  const [policyEpoch, changePolicy] = useState(0)
   const [working, busy] = useState(false)
   const [error, fail] = useState(issue)
   const [retryable, setRetryable] = useState(false)
@@ -77,6 +81,7 @@ export function Access({ login, issue, existing, cancel }: Props) {
     return () => clearInterval(interval)
   }, [retryAt])
   function reset() {
+    agree(undefined)
     delivered(false)
     finish(false)
     setCode('')
@@ -121,6 +126,10 @@ export function Access({ login, issue, existing, cancel }: Props) {
   function handleError(e: unknown) {
     const connection = e instanceof RequestError && e.code === 'CONNECTION'
     if (e instanceof RequestError) {
+      if (e.code === 'CONSENT_CHANGED' || e.code === 'CONSENT_REQUIRED') {
+        agree(undefined)
+        changePolicy((v) => v + 1)
+      }
       if (e.code === 'INVITE_REQUIRED') {
         reset()
         setGate('invite')
@@ -157,6 +166,7 @@ export function Access({ login, issue, existing, cancel }: Props) {
       }
       return
     }
+    if (register && !user && !consent) return fail('请先阅读并同意三份必要声明')
     if (register && !sent && needsEmail) return sendCode()
     if (register && !lastStep) {
       fail('')
@@ -177,7 +187,7 @@ export function Access({ login, issue, existing, cancel }: Props) {
             defaultServer,
             register,
             register
-              ? { ...validDetails(details), ...mail, password, invite, remember }
+              ? { ...validDetails(details), ...mail, password, invite, remember, consent }
               : { name: name.trim(), password, remember },
           ),
           remember,
@@ -237,6 +247,11 @@ export function Access({ login, issue, existing, cancel }: Props) {
                 <h1>{brand()}</h1>
                 <small>{getLocale().startsWith('zh') ? 'Ducky Twister' : '太鸟转转转'}</small>
               </div>
+              {updates && (
+                <IconButton label="检查更新" onClick={updates}>
+                  <RefreshCw size={16} />
+                </IconButton>
+              )}
               <Language compact />
             </div>
             <div className="auth-heading">
@@ -528,6 +543,9 @@ export function Access({ login, issue, existing, cancel }: Props) {
                 {notice}
               </p>
             )}
+            {register && !user && !recovery && (
+              <ConsentFields key={policyEpoch} confirmed={consent} change={agree} />
+            )}
             <button type="submit" className="primary" disabled={working || disabled || cropping}>
               {working ? <Spinner /> : retryable ? register || recovery ? '重试' : '重试登录' : action}
             </button>
@@ -563,7 +581,7 @@ export function Access({ login, issue, existing, cancel }: Props) {
                 上一步
               </button>
             )}
-            <PrivacyNotice />
+            {(!register || user) && <PrivacyNotice />}
           </form>
         </section>
       </main>

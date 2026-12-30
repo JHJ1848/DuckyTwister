@@ -20,7 +20,9 @@ if (mode === 'production') {
 }
 const port = Number(env.PORT ?? 47831)
 if (!Number.isInteger(port) || port < 1 || port > 65535) throw new Error('端口无效')
+const secret=(path)=>path?readFileSync(path,'utf8').trim():undefined
 const app = createDuckyTwister({
+  botToken:secret(env.TIBO_TOKEN_FILE),xRelayToken:secret(env.X_RELAY_TOKEN_FILE),xAuthorId:env.X_AUTHOR_ID,
   host: env.HOST, publicOrigin: origin, trustProxy: env.TRUST_PROXY === '1',
   ...runtime, mail, dataDir: env.DATA_DIR, updatesDir: env.UPDATES_DIR || undefined,
 })

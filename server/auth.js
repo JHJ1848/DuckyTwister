@@ -10,6 +10,7 @@ const keyOptions = { N: 32768, r: 8, p: 3, maxmem: 48 * 1024 ** 2 }
 function nickname(value) {
   const name = label(value, 2, 20, '昵称需要 2 至 20 个字符')
   check(!name.includes('@'), '请使用不含 @ 的公开昵称，避免泄露邮箱')
+  check(name.toLowerCase().replace(/\p{Default_Ignorable_Code_Point}/gu, '') !== 'tibo', '此昵称为官方助手保留', 409, 'NAME_TAKEN')
   return name
 }
 function gender(value) {
@@ -30,11 +31,11 @@ function deviceName(ua = '') {
   return [system, browser].filter(Boolean).join(' · ') || '其他设备'
 }
 
-export function createAuth({ sql, transaction, ensurePlaza, erase }, { invite, registration, sessionMs, verification, moderation }) {
+export function createAuth({ sql, transaction, ensurePlaza, erase }, { invite, registration, sessionMs, verification, moderation, lifecycle }) {
   const hash = concurrency(3)
   const resize = concurrency(2)
   const dummySalt = randomBytes(16)
-  const lookup = sql('SELECT id, salt, password_hash FROM users WHERE id > 0 AND deleted = 0 AND name_key = ?')
+  const lookup = sql('SELECT id, salt, password_hash FROM users WHERE id > 0 AND deleted = 0 AND id NOT IN (SELECT user_id FROM bot_identity) AND name_key = ?')
   const byEmail = sql(`SELECT u.id, u.salt, u.password_hash FROM verified_emails e
     JOIN users u ON u.id = e.user_id WHERE e.email_hash = ? AND u.id > 0`)
 
@@ -43,7 +44,7 @@ export function createAuth({ sql, transaction, ensurePlaza, erase }, { invite, r
     const row = key && sql(`SELECT u.id, u.name, u.avatar, u.avatar_version AS avatarVersion, u.gender,
       e.user_id IS NULL AS needsEmail, s.expires_at FROM users u
       JOIN sessions s ON u.id = s.user_id LEFT JOIN verified_emails e ON e.user_id = u.id
-      WHERE u.id > 0 AND u.deleted = 0 AND s.digest = ? AND s.expires_at > ?`).get(key, Date.now())
+      WHERE u.id > 0 AND u.deleted = 0 AND u.id NOT IN (SELECT user_id FROM bot_identity) AND s.digest = ? AND s.expires_at > ?`).get(key, Date.now())
     check(row, '登录已失效，请重新登录', 401, 'UNAUTHORIZED')
     const { expires_at: expires, needsEmail, ...user } = row
     user.needsEmail = !!needsEmail
@@ -92,6 +93,7 @@ export function createAuth({ sql, transaction, ensurePlaza, erase }, { invite, r
   }
   function saveAvatar(id, data) {
     if (data === undefined) return
+    if(data) lifecycle.checkUpload(id,{avatar:data})
     if (data === '') sql('DELETE FROM avatars WHERE user_id = ?').run(id)
     else sql(`INSERT INTO avatars (user_id, data) VALUES (?, ?)
       ON CONFLICT(user_id) DO UPDATE SET data = excluded.data`).run(id, data)
@@ -100,7 +102,7 @@ export function createAuth({ sql, transaction, ensurePlaza, erase }, { invite, r
   }
 
   async function enter(register, body, userAgent) {
-    if (register) gate(body)
+    if (register) { gate(body); lifecycle.validate(body.consent) }
     const name = register ? nickname(body.name) : label(body.name, 2, 254, '请输入邮箱或昵称')
     const nameKey = name.toLowerCase()
     const { password } = body
@@ -127,6 +129,7 @@ export function createAuth({ sql, transaction, ensurePlaza, erase }, { invite, r
         id = sql(`INSERT INTO users (name, name_key, avatar, gender, salt, password_hash, created_at)
           VALUES (?, ?, ?, ?, ?, ?, ?)`).run(name, nameKey, avatar, selected, salt, computed, Date.now()).lastInsertRowid
         bindEmail(email, id)
+        lifecycle.record(id,body.consent,'register')
         saveAvatar(id, data)
       }
       ensurePlaza(id)
@@ -146,6 +149,8 @@ export function createAuth({ sql, transaction, ensurePlaza, erase }, { invite, r
     return transaction(() => {
       const { user } = session(token)
       const { id } = user
+      if((body.avatar!==undefined||body.avatarData!==undefined)&&Object.hasOwn(body,'expectedAvatarVersion'))
+        check((user.avatarVersion??null)===body.expectedAvatarVersion,'头像已在其他设备更改，请刷新后重试',409,'STALE_VERSION')
       const name = nickname(body.name === undefined ? user.name : body.name)
       const selected = gender(body.gender === undefined ? user.gender : body.gender)
       const avatar = choice(body.avatar === undefined ? user.avatar : body.avatar, 35)

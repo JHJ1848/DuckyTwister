@@ -175,3 +175,90 @@
     }
   }
 }
+
+body:has(.voice-dock) .toast {
+  bottom: calc(166px + var(--bottom));
+}
+.voice-advice {
+  position: absolute;
+  bottom: calc(100% + 10px);
+  left: 50%;
+  transform: translateX(-50%);
+  width: max-content;
+  max-width: min(94%, 430px);
+  border: 1px solid var(--border);
+  background: var(--panel);
+  color: var(--strong);
+  font-size: 13px;
+  line-height: 1.5;
+  box-shadow: var(--shadow);
+  border-radius: 16px;
+  padding: 8px 14px;
+  text-align: center;
+  overflow-wrap: anywhere;
+}
+.voice-advice button {
+  display: inline-block;
+  padding: 5px 10px;
+  text-decoration: underline;
+  font-weight: 600;
+}
+.voice-start,
+.voice-toggle {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  color: var(--strong);
+  font: inherit;
+  padding: 4px 12px;
+  min-height: 34px;
+  border-radius: 14px;
+  background: var(--selected);
+  touch-action: manipulation;
+}
+.voice-start {
+  flex: 1;
+  color: var(--on-mint);
+  background: var(--mint);
+}
+.voice-toggle {
+  min-width: 64px;
+  max-width: 38%;
+}
+.voice-limit {
+  font-weight: 700;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.voice-dock .voice-hold {
+  min-width: 0;
+  min-height: 34px;
+  user-select: none;
+  overscroll-behavior: contain;
+}
+.voice-dock .voice-hold:active {
+  filter: brightness(0.93);
+}
+.voice-dock.cancelling .voice-hold {
+  background: var(--danger, #bb4545);
+  color: white;
+  outline: none;
+}
+.voice-dock.cancelling .voice-meter {
+  color: var(--danger, #bb4545);
+  outline: 2px solid currentColor;
+}
+@media (max-width: 420px) {
+  .voice-dock {
+    padding-inline: 2px;
+    gap: 3px;
+  }
+  .voice-toggle {
+    padding-inline: 7px;
+    font-size: 12px;
+  }
+  .voice-dock .voice-hold {
+    font-size: 13px;
+  }
+}

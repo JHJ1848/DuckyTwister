@@ -20,14 +20,15 @@ internal static class Deployment
     [STAThread]
     private static int Main(string[] args)
     {
-        bool interactive = args.Length == 2 && args[1] == "interactive";
+        // In-app refresh hides the wizard, but failures must still reach the user after the app exits.
+        bool interactive = args.Length == 2 && (args[1] == "interactive" || args[0] == "refresh");
         while (true)
         {
             try
             {
                 // NSIS writes the selected folder as data, never as part of a command line.
                 var input = File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "target.txt"), Encoding.Unicode);
-                if (args.Length != 2 || !new[] { "install", "fresh-test", "upgrade-test", "remove", "remove-test", "inplace-test" }.Contains(args[0]))
+                if (args.Length != 2 || !new[] { "install", "refresh", "fresh-test", "upgrade-test", "remove", "remove-test", "inplace-test" }.Contains(args[0]))
                     throw new SetupError(30, "安装参数不完整。");
                 Apply(input, args[0], interactive);
                 return 0;
@@ -53,16 +54,16 @@ internal static class Deployment
         }
     }
 
-    private static InstanceGate AcquireTarget(string root, bool ask)
+    private static InstanceGate AcquireTarget(string root, bool ask, bool waitForExit)
     {
         var gate = new InstanceGate(root, activate: false);
         if (gate.IsOwner) return gate;
         using (gate)
         {
-            if (!ask || !gate.RequestGracefulExit(() =>
+            if (!waitForExit && (!ask || !gate.RequestGracefulExit(() =>
                 MessageBox.Show(DesktopText.Words(DesktopText.Language(null))[13] + "\n\n" + root,
                     DesktopText.Brand(), MessageBoxButtons.YesNo, MessageBoxIcon.Question,
-                    MessageBoxDefaultButton.Button2) == DialogResult.Yes))
+                    MessageBoxDefaultButton.Button2) == DialogResult.Yes)))
                 throw new SetupError(32, "程序正在运行，请从该实例的托盘菜单选择「退出应用」。");
         }
         // Never terminate a process. Re-acquire only this directory's gate after WebView2 closes.
@@ -90,25 +91,25 @@ internal static class Deployment
         foreach (var parent in Ancestors(root))
             if (File.Exists(Path.Combine(parent, Marker)))
                 throw Invalid("请不要安装在另一个实例的子目录中。");
-        if (remove || mode == "upgrade-test")
+        if (remove || mode == "upgrade-test" || mode == "refresh")
         {
             if (!Directory.Exists(root)) throw Invalid();
         }
         else Directory.CreateDirectory(root);
         root = Canonical(root);
         CheckPath(root);
-        using var gate = AcquireTarget(root, interactive && !test && File.Exists(Path.Combine(root, Marker)));
+        using var gate = AcquireTarget(root, interactive && !test && File.Exists(Path.Combine(root, Marker)), mode == "refresh");
         var registration = new Registration(root, test, interactive);
         var transaction = new Transaction(root, registration, test);
         if (transaction.Recover())
         {
             if (remove) return;
-            if (mode == "upgrade-test") throw Invalid();
+            if (mode == "upgrade-test" || mode == "refresh") throw Invalid();
             Directory.CreateDirectory(root);
             CheckPath(root);
         }
         bool existing = File.Exists(Path.Combine(root, Marker));
-        if (!existing && (remove || mode == "upgrade-test") || existing && mode == "fresh-test")
+        if (!existing && (remove || mode == "upgrade-test" || mode == "refresh") || existing && mode == "fresh-test")
             throw Invalid();
         if (!existing && Directory.EnumerateFileSystemEntries(root).Any())
             throw Invalid("此目录已有其他文件，请选择空目录或已安装的 Ducky Twister 目录。");
@@ -164,7 +165,35 @@ internal static class Deployment
             foreach (var name in new[] { Receipt, Marker, TestMarker })
                 if (name != TestMarker || test) next.Add(name, Hash(Path.Combine(Source, name)));
         }
+        if (mode == "refresh") WaitForImages(root, previous);
         transaction.Commit(previous, next, Source);
+    }
+
+    // The last managed gate can close before Windows unmaps the executable and WebView libraries.
+    // Wait only for verified installation paths, before creating the migration journal.
+    private static void WaitForImages(string root, Manifest previous)
+    {
+        var timer = System.Diagnostics.Stopwatch.StartNew();
+        foreach (var name in previous.Keys)
+        {
+            if (!Paths.Equals(name, Exe) && !name.EndsWith(".dll", StringComparison.OrdinalIgnoreCase)) continue;
+            var path = Path.Combine(root, name);
+            while (true)
+            {
+                CheckPath(path);
+                try
+                {
+                    using var probe = File.Open(path, FileMode.Open, FileAccess.ReadWrite, FileShare.None);
+                    break;
+                }
+                catch (Exception error) when (error is UnauthorizedAccessException ||
+                    error is IOException && (error.HResult & 0xffff) is 32 or 33)
+                {
+                    if (timer.ElapsedMilliseconds >= 8000) throw new SetupError(32, "文件仍在使用。");
+                    Thread.Sleep(120);
+                }
+            }
+        }
     }
 
     internal static SetupError Invalid(string message = "安装信息、目录或文件校验不匹配，已停止以保护现有文件。") => new(31, message);
@@ -223,7 +252,7 @@ internal sealed class Manifest : Dictionary<string, string>
             if (!name.Split('\\').All(Deployment.ValidName) ||
                 !(name is Deployment.Exe or Deployment.Uninstall or Marker or TestMarker or Receipt or
                     "DuckyTwister.exe.config" or "Microsoft.Web.WebView2.Core.dll" or "Microsoft.Web.WebView2.WinForms.dll" or
-                    "WebView2Loader.dll" or "WebView2-NOTICES.txt" or @"site\build.json" ||
+                    "WebView2Loader.dll" or "WebView2-NOTICES.txt" or @"site\build.json" or @"site\update-public.json" ||
                     name.StartsWith(@"site\", StringComparison.Ordinal) &&
                     new[] { ".js", ".css", ".html", ".webmanifest", ".webp", ".svg", ".png", ".txt", ".woff2", ".jpg", ".avif", ".gif", ".mp3", ".wav", ".ico" }
                         .Contains(Path.GetExtension(name), Deployment.Paths)))

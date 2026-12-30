@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto'
 import sharp from 'sharp'
-import { check, HttpError, label, numberId } from './input.js'
+import { check, HttpError, label, numberId, microPreview } from './input.js'
 
 const maxBytes = 4 * 1024 * 1024
 const limit = 300
@@ -36,14 +36,14 @@ export async function convertSticker(file) {
     check(full.length <= maxBytes, '表情压缩后超过 4 MiB', 413, 'TOO_LARGE')
     const thumb = await sharp(full, options).resize(128, 128, { fit: 'inside', withoutEnlargement: true })
       .webp({ quality: 78 }).timeout({ seconds: 3 }).toBuffer()
-    return { full, thumb, animated, width: output.width, height: output.pageHeight ?? output.height }
+    return { full, thumb, micro: await microPreview(thumb), animated, width: output.width, height: output.pageHeight ?? output.height }
   } catch (error) {
     if (error instanceof HttpError) throw error
     throw new HttpError(422, 'IMAGE_INVALID', '无法读取表情图片')
   }
 }
 
-export function stickerLibrary({ sql, transaction, plazaId, image, requireMember }) {
+export function stickerLibrary({ sql, transaction, image, requireMessage }) {
   const select = `SELECT a.id, a.width, a.height, a.bytes, a.animated, s.name, s.keywords, s.pinned
     FROM user_stickers s JOIN sticker_assets a ON a.id = s.asset_id WHERE s.user_id = ?`
   function format(row) {
@@ -63,22 +63,25 @@ export function stickerLibrary({ sql, transaction, plazaId, image, requireMember
     check(row, missing, 404, 'STICKER_MISSING')
     return row.data
   }
-  function add(uid, rawName = '', upload, messageId) {
+  function add(uid, rawName = '', upload, messageId, checkUpload) {
     const name = nameOf(rawName)
     return transaction(() => {
       let id
       if (messageId !== undefined) {
-        requireMember(plazaId, uid)
+        const roomId = sql('SELECT room_id AS roomId FROM messages WHERE id=?').get(numberId(messageId))?.roomId
+        check(roomId, '图片不存在', 404, 'IMAGE_MISSING')
+        requireMessage(roomId, messageId, uid)
         const source = sql(`SELECT t.asset_id, m.width, m.height FROM messages m
           LEFT JOIN message_stickers t ON t.message_id = m.id
           WHERE m.room_id = ? AND m.id = ? AND m.recalled = 0 AND m.bytes IS NOT NULL
           AND m.user_id NOT IN (SELECT blocked_id FROM user_blocks WHERE user_id = ?)`)
-          .get(plazaId, numberId(messageId), uid)
+          .get(roomId, numberId(messageId), uid)
         check(source, '图片不存在', 404, 'IMAGE_MISSING')
         id = source.asset_id
         if (!id) {
           // Chat pictures have already been decoded and converted to bounded static WebP.
-          upload = { full: image(plazaId, messageId, 'full', uid), thumb: image(plazaId, messageId, 'thumb', uid),
+          upload = { full: image(roomId, messageId, 'full', uid), thumb: image(roomId, messageId, 'thumb', uid),
+            micro: sql('SELECT data FROM image_micro WHERE message_id=?').get(messageId)?.data,
             width: source.width, height: source.height, animated: false }
         }
       }
@@ -88,9 +91,14 @@ export function stickerLibrary({ sql, transaction, plazaId, image, requireMember
         id = sql('SELECT id FROM sticker_assets WHERE digest = ?').get(digest)?.id
         if (!id) id = sql(`INSERT INTO sticker_assets (digest,width,height,animated,bytes,thumb,full)
           VALUES(?,?,?,?,?,?,?)`).run(digest, width, height, Number(animated), full.length, thumb, full).lastInsertRowid
+        if (upload.micro !== undefined) sql('INSERT OR IGNORE INTO sticker_micro(asset_id,data) VALUES(?,?)').run(id, upload.micro)
       }
       const prior = sql(select + ' AND a.id = ?').get(uid, id)
       if (prior) return { sticker: format(prior), duplicate: true }
+      if (checkUpload) {
+        const resource = upload ?? sql('SELECT bytes,length(thumb) AS preview FROM sticker_assets WHERE id=?').get(id)
+        checkUpload(uid, { image: upload ?? { bytes: resource.bytes, full: { length: resource.bytes }, thumb: { length: resource.preview } } })
+      }
       const { count, first } = sql('SELECT count(*) AS count, min(position) AS first FROM user_stickers WHERE user_id = ?').get(uid)
       check(count < limit, '最多可收藏 300 个表情', 409, 'STICKER_LIMIT')
       sql("INSERT INTO user_stickers(user_id,asset_id,name,keywords,position) VALUES (?,?,?,'[]',?)")
@@ -116,7 +124,13 @@ export function stickerLibrary({ sql, transaction, plazaId, image, requireMember
         const ids = values.map(numberId)
         check(new Set(ids).size === ids.length)
         if (order) {
-          const current = new Set(list(uid).map(s => s.id))
+          const currentIds = list(uid).map(s => s.id)
+          if (body.expectedOrder !== undefined) {
+            const expected = body.expectedOrder
+            check(Array.isArray(expected) && expected.length === currentIds.length &&
+              currentIds.every((key, i) => expected[i] === key), '表情库已更新，请刷新后重试', 409, 'STALE_ORDER')
+          }
+          const current = new Set(currentIds)
           check(current.size === ids.length && ids.every(key => current.has(key)), '表情库已更新，请刷新后重试', 409, 'STALE_ORDER')
           ids.forEach((key, i) => sql('UPDATE user_stickers SET position=? WHERE user_id=? AND asset_id=?').run(i, uid, key))
         } else {

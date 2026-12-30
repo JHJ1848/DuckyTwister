@@ -1,0 +1,41 @@
+# No published ports. Only Tibo and this service join tibo_egress.
+services:
+  tibo:
+    image: duckytwister-tibo:0.6.0-terra1
+    networks: [default, tibo_egress]
+    environment:
+      NODE_USE_ENV_PROXY: "1"
+      HTTPS_PROXY: http://tibo-egress:7890
+      NO_PROXY: chat,localhost,127.0.0.1
+      TIBO_USER_RPM: "4"
+      TIBO_GLOBAL_RPM: "24"
+      TIBO_DAILY_TOKENS: "50000"
+      TIBO_DAILY_USD: "1"
+    mem_limit: 144m
+    cpus: 0.50
+    depends_on:
+      tibo-egress:
+        condition: service_started
+  tibo-egress:
+    image: ducky-mihomo:1.19.36
+    networks: [tibo_egress]
+    user: "65532:65532"
+    restart: unless-stopped
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    pids_limit: 40
+    mem_limit: 80m
+    cpus: 0.30
+    tmpfs: ["/tmp:size=4m,uid=65532,gid=65532,noexec,nosuid,nodev"]
+    secrets:
+      - source: tibo_proxy
+        target: config.yaml
+    logging:
+      driver: json-file
+      options: {max-size: "1m", max-file: "2"}
+networks:
+  tibo_egress:
+secrets:
+  tibo_proxy:
+    file: ./private/tibo-proxy.yaml

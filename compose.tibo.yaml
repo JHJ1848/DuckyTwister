@@ -1,0 +1,37 @@
+services:
+  chat:
+    environment:
+      TIBO_TOKEN_FILE: /run/secrets/tibo_token
+    secrets: [tibo_token]
+  tibo:
+    image: duckytwister-tibo:0.6.0
+    build:
+      context: ./bot
+      args:
+        NODE_IMAGE: ${NODE_IMAGE:-node:24-bookworm-slim}
+    depends_on:
+      chat:
+        condition: service_healthy
+    restart: unless-stopped
+    init: true
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    pids_limit: 64
+    mem_limit: 256m
+    tmpfs: ["/tmp:size=16m,noexec,nosuid"]
+    volumes:
+      - tickets:/var/lib/tibo
+    environment:
+      TIBO_SERVER: http://chat:47831
+      TIBO_TOKEN_FILE: /run/secrets/tibo_token
+      TIBO_MODEL_ENABLED: "false"
+    secrets: [tibo_token]
+    logging:
+      driver: json-file
+      options: { max-size: "5m", max-file: "2" }
+volumes:
+  tickets:
+secrets:
+  tibo_token:
+    file: ./private/tibo_token

@@ -5,7 +5,23 @@ import { readFileSync } from 'node:fs'
 import { parseEnv } from 'node:util'
 import { releaseOrigin } from './server/config.js'
 
-const { version } = JSON.parse(readFileSync(new URL('./package.json', import.meta.url), 'utf8'))
+const { version, build, track, notes } = JSON.parse(
+  readFileSync(new URL('./release.json', import.meta.url), 'utf8'),
+)
+if (
+  version !== JSON.parse(readFileSync(new URL('./package.json', import.meta.url), 'utf8')).version ||
+  !Number.isInteger(build) ||
+  build < 1 ||
+  build > 65535 ||
+  !['stable', 'beta', 'dev'].includes(track) ||
+  !/^([0-9]{1,5}\.){2}[0-9]{1,5}$/.test(version) ||
+  version.split('.').some((v: string) => Number(v) > 65535 || String(Number(v)) !== v) ||
+  !Array.isArray(notes) ||
+  !notes.length ||
+  notes.length > 20 ||
+  notes.some((line) => typeof line !== 'string' || !line.trim() || line.length > 220)
+)
+  throw Error('请检查 release.json 中的版本、构建号、分发渠道和更新日志')
 export default defineConfig(({ mode }) => {
   const channel = ['candidate', 'release', 'server'].includes(mode) ? mode : 'preview'
   let origin = ''
@@ -22,9 +38,16 @@ export default defineConfig(({ mode }) => {
     envDir: false,
     envPrefix: '__DUCKY_UNUSED__',
     define: {
+      __DUCKY_FEED_KEY__: JSON.stringify(
+        origin
+          ? JSON.parse(readFileSync(new URL('./public/update-public.json', import.meta.url), 'utf8')).spki
+          : '',
+      ),
       __DUCKY_ORIGIN__: JSON.stringify(origin),
       __DUCKY_SERVER_WEB__: channel === 'server',
       __DUCKY_VERSION__: JSON.stringify(version),
+      __DUCKY_BUILD__: JSON.stringify(build),
+      __DUCKY_TRACK__: JSON.stringify(track),
     },
     plugins: [
       uiLabels(),
@@ -35,7 +58,7 @@ export default defineConfig(({ mode }) => {
           this.emitFile({
             type: 'asset',
             fileName: 'build.json',
-            source: JSON.stringify({ version, channel, origin }),
+            source: JSON.stringify({ version, channel, origin, build, track }),
           })
         },
       },

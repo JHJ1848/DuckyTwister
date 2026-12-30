@@ -10,6 +10,10 @@ $ErrorActionPreference = 'Stop'
 $client = (Get-Item -LiteralPath $PSScriptRoot).FullName.TrimEnd('\')
 $duckytwister = (Resolve-Path -LiteralPath (Join-Path $client '..\..')).Path.TrimEnd('\')
 $site = Join-Path $duckytwister 'dist'
+$release = Get-Content (Join-Path $duckytwister 'release.json') -Raw | ConvertFrom-Json
+if ($release.version -cne '0.6.0' -or $release.build -isnot [long] -or $release.build -lt 106 -or $release.build -gt 65535 -or
+    $release.track -cnotin @('beta','stable','dev')) { throw 'release.json 版本、渠道或构建号异常。' }
+$fileVersion = "$($release.version).$($release.build)"
 $out = Join-Path $client $(if ($Isolated) { 'out\isolated' } else { 'out' })
 $publish = Join-Path $out 'publish'
 $stage = Join-Path $out 'stage'
@@ -36,7 +40,7 @@ function Assert-Site([string]$Path) {
         if ($entry.LinkType -or $name -match '(^|\\)(\.|private(\\|$)|data(\\|$)|mailbox(\\|$))') {
             throw "拒绝打包隐藏、私有或重定向路径：$name"
         }
-        if (-not $entry.PSIsContainer -and $name -cne 'build.json' -and
+        if (-not $entry.PSIsContainer -and $name -cnotin @('build.json','update-public.json') -and
             $entry.Extension -notin @('.js','.css','.html','.webmanifest','.webp','.svg','.png','.txt','.woff2','.jpg','.avif','.gif','.mp3','.wav','.ico')) {
             throw "拒绝打包未知网页文件：$name"
         }
@@ -44,12 +48,12 @@ function Assert-Site([string]$Path) {
     $metadata = Join-Path $Path 'build.json'
     if (-not (Test-Path -LiteralPath $metadata -PathType Leaf)) {
         if ($Isolated) { Write-Warning '仅隔离回归允许缺少 build.json 的历史前端。'; return }
-        throw '请先构建 0.4.0 的 dist/build.json。'
+        throw '请先构建 0.6.0 的 dist/build.json。'
     }
     $json = Get-Content -LiteralPath $metadata -Raw
     $info = $json | ConvertFrom-Json -AsHashtable
-    if ($info.version -cne '0.4.0' -or $info.channel -cnotin @('preview', 'candidate', 'release') -or
-        $info.origin -isnot [string] -or $info.Count -ne 3 -or
+    if ($info.version -cne '0.6.0' -or $info.channel -cnotin @('preview', 'candidate', 'release') -or
+        $info.origin -isnot [string] -or $info.Count -ne 5 -or $info.build -isnot [long] -or $info.build -ne $release.build -or $info.track -cne $release.track -or
         $json.Trim() -cne (ConvertTo-Json -InputObject $info -Compress)) {
         throw 'dist/build.json 的版本或字段不符合要求。'
     }
@@ -95,19 +99,30 @@ if (-not $NativeOnly -and -not (Test-Path -LiteralPath (Join-Path $site 'index.h
 Remove-OwnedBuildDirectory $publish
 dotnet restore (Join-Path $client 'DuckyTwister.Windows.csproj') -r win-x64 -p:NuGetAudit=false --artifacts-path $build
 if ($LASTEXITCODE -ne 0) { throw 'dotnet restore 失败。' }
+$manifestArguments = @()
+if (-not $NativeOnly -and (Test-Path -LiteralPath (Join-Path $site 'build.json'))) {
+    Assert-Site $site
+    $manifestArguments += "-p:PublicBuildManifest=$(Join-Path $site 'build.json')"
+    $updateKey = Join-Path $site 'update-public.json'
+    if (Test-Path -LiteralPath $updateKey -PathType Leaf) {
+        $manifestArguments += "-p:PublicUpdateKey=$updateKey"
+    }
+}
 $publishArguments = @(
     'publish',
     (Join-Path $client 'DuckyTwister.Windows.csproj'),
     '-c', 'Release',
     '-r', 'win-x64',
     '--no-restore', '--artifacts-path', $build,
+    "-p:FileVersion=$fileVersion",
+    "-p:AssemblyVersion=$fileVersion",
     '-p:DebugType=none',
     '-p:DebugSymbols=false',
     '-p:GenerateDocumentationFile=false',
     '-p:PublishDocumentationFile=false',
     '-o', $publish
 )
-& dotnet @publishArguments
+& dotnet @publishArguments @manifestArguments
 if ($LASTEXITCODE -ne 0) { throw 'dotnet publish 失败。' }
 
 if ($NativeOnly) {
@@ -175,17 +190,16 @@ if ($nsisCommand) {
 }
 if (-not $nsisPath) { throw '找不到 NSIS makensis.exe（PATH、windows/tools 或标准安装目录）。' }
 
-$candidate = (Test-Path -LiteralPath (Join-Path $stage 'site\build.json')) -and
-    (Get-Content -LiteralPath (Join-Path $stage 'site\build.json') -Raw | ConvertFrom-Json).channel -eq 'candidate'
-$installerName = if ($candidate) { 'Ducky Twister-0.4.0-windows-x64-r4.exe' } else { 'Ducky Twister-0.4.0-windows-x64.exe' }
+$installerName = 'Ducky Twister-0.6.0-windows-x64.exe'
 $nsisArguments = @(
     '/INPUTCHARSET', 'UTF8',
     "/DCLIENT=$client",
+    "/DBUILD=$($release.build)",
+    "/DTRACK=$($release.track)",
     "/DSTAGE=$stage",
     "/DHELPER=$helper",
     "/DARTIFACT=$artifact"
 )
-if ($candidate) { $nsisArguments += '/DCANDIDATE_R4' }
 $nsisArguments += (Join-Path $client 'installer.nsi')
 & $nsisPath @nsisArguments
 if ($LASTEXITCODE -ne 0) { throw 'NSIS 打包失败。' }
@@ -193,9 +207,14 @@ if ($LASTEXITCODE -ne 0) { throw 'NSIS 打包失败。' }
 $installer = Join-Path $artifact $installerName
 if (-not (Test-Path -LiteralPath $installer)) { throw "NSIS 未生成安装包：$installer" }
 Invoke-PrivateSigner $installer
+if ($SigningScript) {
+    $main = Get-AuthenticodeSignature -LiteralPath (Join-Path $stage 'DuckyTwister.exe')
+    $setup = Get-AuthenticodeSignature -LiteralPath $installer
+    if ($main.SignerCertificate.Thumbprint -ne $setup.SignerCertificate.Thumbprint) { throw '应用与安装器签名不一致。' }
+}
 if (-not $SigningScript) { Write-Warning '未指定私有签名脚本，本次生成未签名内测包。' }
 $installerSize = [math]::Round((Get-Item -LiteralPath $installer).Length / 1MB, 2)
-$portable = Join-Path $artifact 'Ducky Twister-0.4.0-windows-x64-portable.zip'
+$portable = Join-Path $artifact 'Ducky Twister-0.6.0-windows-x64-portable.zip'
 Compress-Archive -Path (Join-Path $stage '*') -DestinationPath $portable -CompressionLevel Optimal -Force
 Write-Host "内测安装包：$installer ($installerSize MB)"
 Write-Host "免安装包：$portable"

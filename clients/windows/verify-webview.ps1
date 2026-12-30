@@ -4,15 +4,15 @@ $client = (Get-Item -LiteralPath $PSScriptRoot).FullName.TrimEnd('\')
 $root = (Resolve-Path -LiteralPath (Join-Path $client '..\..')).Path.TrimEnd('\')
 $out = Join-Path $client $(if ($Isolated) { 'out\isolated' } else { 'out' })
 $artifacts = if ($Isolated) { Join-Path $out 'windows' } else { Join-Path $root 'artifacts\windows' }
-$zip = Join-Path $artifacts 'Ducky Twister-0.4.0-windows-x64-portable.zip'
+$zip = Join-Path $artifacts 'Ducky Twister-0.6.0-windows-x64-portable.zip'
 $check = Join-Path $out ('webview-test-' + [Guid]::NewGuid().ToString('N'))
 $stage = Join-Path $out 'stage'
 $testSource = Join-Path $client 'WindowsRuntime.cs'
 $compiler = Join-Path $env:WINDIR 'Microsoft.NET\Framework64\v4.0.30319\csc.exe'
 
-if (-not (Test-Path -LiteralPath $zip)) { throw "找不到 0.4.0 免安装包：$zip" }
+if (-not (Test-Path -LiteralPath $zip)) { throw "找不到 0.6.0 免安装包：$zip" }
 if (-not (Test-Path -LiteralPath (Join-Path $stage 'DuckyTwister.exe'))) {
-    throw "找不到 0.4.0 待验证 payload：$stage。请由主会话完成构建后再运行。"
+    throw "找不到 0.6.0 待验证 payload：$stage。请由主会话完成构建后再运行。"
 }
 if (-not (Test-Path -LiteralPath $testSource)) { throw "找不到 WebView2 验收源文件：$testSource" }
 

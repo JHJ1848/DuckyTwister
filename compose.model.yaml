@@ -1,0 +1,13 @@
+services:
+  tibo:
+    environment:
+      TIBO_MODEL_ENABLED: "true"
+      OPENAI_API_KEY_FILE: /run/secrets/openai_api_key
+      TIBO_INPUT_USD_PER_MTOK: ${TIBO_INPUT_USD_PER_MTOK:?Specify current input price}
+      TIBO_OUTPUT_USD_PER_MTOK: ${TIBO_OUTPUT_USD_PER_MTOK:?Specify current output price}
+      TIBO_DAILY_USD: ${TIBO_DAILY_USD:-1}
+      TIBO_DAILY_TOKENS: ${TIBO_DAILY_TOKENS:-50000}
+    secrets: [openai_api_key]
+secrets:
+  openai_api_key:
+    file: ./private/openai_api_key

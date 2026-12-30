@@ -42,8 +42,10 @@ test('邮件接口不允许自定义收件列表、主题、正文、换行或�
 
 test('注册强制校验邮箱、六位验证码，两个并发请求只创建一个账号，支持邮箱登录', async t => {
   const {mailbox,post,app,url} = await setup(t)
-  const credentials={name:'小松鼠',password:randomUUID(),avatar:35,gender:'private'}
+  const credentials={consent:(await (await fetch(url+'/api/privacy/policy')).json()).consent,name:'小松鼠',password:randomUUID(),avatar:35,gender:'private'}
   assert.equal((await post('/register',credentials)).status,400)
+  assert.equal((await post('/register',{...credentials,consent:undefined})).status,422)
+  assert.equal((await post('/register',{...credentials,consent:{...credentials.consent,service:'old'}})).status,409)
   const replies=await Promise.all([post(requestCode,{email:address.toUpperCase()}),post(requestCode,{email:address})])
   assert.deepEqual(replies.map(x=>x.status).sort(),[202,429])
   assert.deepEqual(replies.find(r=>r.status===202).body,{ok:true,retryAfter:60,expiresIn:300,delivery:'local'})
@@ -133,13 +135,13 @@ test('验证码按用途、绑定账号及密码版本隔离，找回码失败�
 
 test('找回密码拒绝非法输入，邮箱不存在与投递失败的响应和冷却一致，失败码无效', async t => {
   const outbox = []
-  const { post } = await setup(t, { mailer: { send: async data => {
+  const { post, url } = await setup(t, { mailer: { send: async data => {
     outbox.push(data)
     if (data.purpose === 'reset') throw Error('private SMTP reply')
   } } })
   const path = '/password/email-code'
   await post(requestCode, { email: address })
-  const account = { name: '早春', password: randomUUID(), avatar: 0, gender: 'private', email: address }
+  const account = { consent:(await (await fetch(url+'/api/privacy/policy')).json()).consent, name: '早春', password: randomUUID(), avatar: 0, gender: 'private', email: address }
   assert.equal((await post('/register', { ...account, code: outbox[0].code })).status, 200)
   assert.equal((await post(path, { email: address, subject: 'not allowed' })).status, 400)
   const unknown = 'nobody@example.org'

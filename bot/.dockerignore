@@ -1,0 +1,6 @@
+**
+!Dockerfile
+!*.mjs
+!SOUL.md
+!help.json
+!defaults.json

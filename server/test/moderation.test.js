@@ -63,7 +63,7 @@ async function fixture(t, moderatorIds = [1]) {
     const ws = new WebSocket(base.replace('http:', 'ws:') + '/ws')
     await once(ws, 'open')
     ws.send(JSON.stringify({ type: 'auth', token: tokens[uid], textV1 }))
-    assert.deepEqual(await event(ws, 'ready'), textV1 ? { type: 'ready', textV1: true, imV2: true, imV3: true } : { type: 'ready' })
+    assert.deepEqual(await event(ws, 'ready'), textV1 ? { type: 'ready', textV1: true, imV2: true, imV3: true, imV4: true } : { type: 'ready' })
     return ws
   }
   async function register() {
@@ -71,7 +71,7 @@ async function fixture(t, moderatorIds = [1]) {
     const password = randomUUID()
     await api(0, '/registration/email-code', { email }, 202)
     const { user, token } = await api(0, '/register', {
-      name: '新注册用户', avatar: 7, gender: 'private', email, password, code, moderator: true,
+      consent:(await (await fetch(base+'/api/privacy/policy')).json()).consent, name: '新注册用户', avatar: 7, gender: 'private', email, password, code, moderator: true,
     })
     tokens[user.id] = token
     return { user, password }

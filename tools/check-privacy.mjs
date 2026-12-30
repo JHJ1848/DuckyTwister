@@ -42,6 +42,13 @@ const rules = [
 const publicHosts = new Set([
   '127.0.0.1',
   'localhost',
+  'chat', // internal Docker service
+  'tibo-egress', // private Compose DNS name for the model-only HTTP proxy
+  'api.openai.com',
+  'api.x.com',
+  'x.com',
+  'docs.x.com',
+  'codexreset.live',
   'app.duckytwister.local',
   'example.org',
   'chat.example.org',
@@ -56,6 +63,7 @@ const publicHosts = new Set([
   'www.apple.com',
   'www.w3.org',
   'github.com',
+  'api.github.com', // Public signed release feeds.
   'registry.npmjs.org',
   'opencollective.com',
   'tidelift.com',

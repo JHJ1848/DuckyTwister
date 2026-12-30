@@ -15,7 +15,7 @@ export function createModeration(store, moderatorIds = []) {
   const { db, sql, transaction, plazaId } = store
   // A future registration must never inherit privileges from a mistyped ID.
   // Erased accounts remain as tombstones, so their IDs cannot be reassigned.
-  const account = sql('SELECT deleted FROM users WHERE id = ?')
+  const account = sql('SELECT deleted FROM users WHERE id = ? AND id NOT IN (SELECT user_id FROM bot_identity)')
   const moderators = new Set()
   if (!Array.isArray(moderatorIds)) throw new Error('请先确认管理员配置只包含有效的现有账号编号')
   for (const id of new Set(moderatorIds)) {
@@ -69,20 +69,21 @@ export function createModeration(store, moderatorIds = []) {
 
   // The caller checks clientId retries first. Only successful writes count across
   // sessions and restarts. Never keep a second copy or fingerprint of a post.
-  function checkPost(uid, body, image, voice) {
-    checkMuted(uid)
+  function checkPost(uid, body, image, voice, roomId = plazaId) {
+    if (roomId === plazaId) checkMuted(uid)
+    else store.requireMember(roomId, uid, true)
     const now = Date.now()
     const twelfth = sql(`SELECT created_at FROM messages
       WHERE room_id = ? AND user_id = ? AND created_at > ?
-      ORDER BY created_at DESC LIMIT 1 OFFSET 11`).get(plazaId, uid, now - 2000)
+      ORDER BY created_at DESC LIMIT 1 OFFSET 11`).get(roomId, uid, now - 2000)
     if (twelfth) spam('发言太快，请稍后再发', twelfth.created_at + 2000, now)
 
     const text = comparable(body.text)
-    check(text || image || voice || body.stickerId || body.officialSticker, '请填写可见的文字或选择图片')
+    check(text || image || voice || body.file || body.stickerId || body.officialSticker, '请填写可见的文字或选择图片')
     if ([...text].length >= 4) {
       const recent = sql(`SELECT text, created_at FROM messages
         WHERE room_id = ? AND user_id = ? AND created_at > ? AND recalled = 0 AND text <> ''
-        ORDER BY created_at DESC`).iterate(plazaId, uid, now - 20_000)
+        ORDER BY created_at DESC`).iterate(roomId, uid, now - 20_000)
       let count = 0
       for (const row of recent) {
         if (comparable(row.text) === text && ++count === 2)
@@ -92,13 +93,13 @@ export function createModeration(store, moderatorIds = []) {
     if (voice) {
       const duplicate = sql(`SELECT m.created_at FROM messages m JOIN voices v ON v.message_id = m.id
         WHERE m.room_id = ? AND m.user_id = ? AND m.created_at > ? AND v.data = ?
-        ORDER BY m.created_at DESC LIMIT 1 OFFSET 1`).get(plazaId, uid, now - 20_000, voice.data)
+        ORDER BY m.created_at DESC LIMIT 1 OFFSET 1`).get(roomId, uid, now - 20_000, voice.data)
       if (duplicate) spam('请勿连续发送相同语音', duplicate.created_at + 20_000, now)
     }
     if (image) {
       const duplicate = sql(`SELECT m.created_at FROM messages m JOIN images i ON i.message_id = m.id
         WHERE m.room_id = ? AND m.user_id = ? AND m.created_at > ? AND m.bytes = ? AND i.full = ?
-        ORDER BY m.created_at DESC LIMIT 1 OFFSET 1`).get(plazaId, uid, now - 20_000, image.bytes, image.full)
+        ORDER BY m.created_at DESC LIMIT 1 OFFSET 1`).get(roomId, uid, now - 20_000, image.bytes, image.full)
       if (duplicate) spam('请勿连续发送相同图片', duplicate.created_at + 20_000, now)
     }
   }
@@ -175,7 +176,8 @@ export function createModeration(store, moderatorIds = []) {
   async function route({ method, path, uid, readJson, live, rate }) {
     const match = /^\/api\/rooms\/(\d+)\/messages\/(\d+)\/report$/.exec(path)
     if (!match && !path.startsWith('/api/moderation/')) return
-    store.requireMember(match ? numberId(match[1]) : plazaId, uid)
+    if (match) check(numberId(match[1]) === plazaId, '请在会话中举报', 403, 'PLAZA_ONLY')
+    store.requireMember(plazaId, uid)
     if (!match) check(isModerator(uid), '仅管理员可处理举报和禁言', 403, 'MODERATOR_ONLY')
 
     function refresh(subject) {

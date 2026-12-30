@@ -50,6 +50,16 @@ async function expectContent(path) {
       Buffer.from('synthetic-profile-avatar'),
     )
 
+    assert.equal(
+      db.prepare(
+        "SELECT digest FROM privacy_records JOIN users ON users.id = privacy_records.user_id WHERE name = ? AND kind = 'privacy' AND source = 'register'",
+      ).get(message.author_name).digest,
+      'synthetic-policy',
+    )
+    assert.equal(
+      db.prepare('SELECT SUM(bytes) AS total FROM storage_daily').get().total,
+      message.thumb.length + message.full.length + Buffer.byteLength('synthetic-profile-avatar'),
+    )
     const session = db
       .prepare(
         `
@@ -82,6 +92,7 @@ try {
   sourceDb = new DatabaseSync(databasePath)
   const schemaPath = fileURLToPath(new URL('../server/schema.sql', import.meta.url))
   sourceDb.exec(await readFile(schemaPath, 'utf8'))
+  sourceDb.exec(await readFile(new URL('../server/lifecycle.sql', import.meta.url), 'utf8'))
 
   const thumb = Buffer.from('synthetic-thumb-webp-image')
   const full = Buffer.from('synthetic-full-webp-image')
@@ -104,6 +115,11 @@ try {
         1_800_000_000_000,
       ).lastInsertRowid,
   )
+  sourceDb
+    .prepare(
+      "INSERT INTO privacy_records (user_id,kind,version,digest,accepted_at,source) VALUES (?, 'privacy', 'test-v1', 'synthetic-policy', ?, 'register')",
+    )
+    .run(userId, 1_800_000_000_000)
   sourceDb
     .prepare('INSERT INTO avatars (user_id, data) VALUES (?, ?)')
     .run(userId, Buffer.from('synthetic-profile-avatar'))

@@ -64,3 +64,8 @@ runtime/
 .DS_Store
 *.tar
 *.sqlite3*
+
+/updates/
+
+/.agents/project-memory/
+/.agents/session-memory-workflow/

@@ -1,6 +1,17 @@
+import { checkPolicy, usePolicy, allowed, canUseOffline } from './compat'
+import { loadLocalAccount, detachLocalAccount, vaultSupported } from './localVault'
+import { Guide } from './Guide'
+import { SocialProvider, SocialRail, SocialActions } from './Social'
+import { ConsentGate } from './Privacy'
+import { ResizeGrip, avatarDrag, EggLayer, surprise } from './Workspace'
+import { releaseQueue } from './Outbox'
+import { forgetDraft } from './Composer'
+import { TicketPanel } from './TicketPanel'
+import { bootstrapService, independent } from './githubFeed'
+import { UpdatePanel, useUpdateNotice } from './UpdatePanel'
 import { brand, useLocale, t } from './i18n'
 import { BackgroundContext, useBackgroundService } from './Background'
-import { sendTray } from './visibility'
+import { sendTray, useBackground } from './visibility'
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { createRoot } from 'react-dom/client'
@@ -21,6 +32,7 @@ import './auth.css'
 import './plaza.css'
 import './safety.css'
 import './glass.css'
+import './workspace.css'
 
 let appearance: MessagePort | undefined
 if (location.origin === 'https://localhost' && params.get('native') === 'android') {
@@ -53,6 +65,17 @@ function Chat({
   const chat = useRooms(client, expired, notice)
   const { active, me, loading, error } = chat
   const [panel, setPanel] = useState<Panel>()
+  const [consent, allow] = useState(false)
+  const [tickets, setTickets] = useState(false)
+  useEffect(() => {
+    function showTickets() {
+      setPanel(undefined)
+      showPhoto(undefined)
+      setTickets(true)
+    }
+    window.addEventListener('ducky-feedback', showTickets)
+    return () => window.removeEventListener('ducky-feedback', showTickets)
+  }, [])
   const [photo, showPhoto] = useState<Message>()
   const [replyMessage, setReplyMessage] = useState<Message>()
   const [jump, setJump] = useState<Pick<Message, 'roomId' | 'id'>>()
@@ -67,17 +90,22 @@ function Chat({
     jump: (m) => {
       showPhoto(undefined)
       setPanel(undefined)
+      if (m.roomId !== active?.id) void chat.switchRoom(m.roomId)
       setJump(m)
     },
   })
   useLayoutEffect(() => setWindowMode('plaza'), [])
   const clearJump = useCallback(() => setJump(undefined), [])
   useEffect(() => {
-    document.title = (active?.unread ? '(' + active.unread + ') ' : '') + t('广场') + ' · ' + brand()
+    document.title =
+      (active?.unread ? '(' + active.unread + ') ' : '') +
+      (active?.isPlaza ? t('广场') : t('会话')) +
+      ' · ' +
+      brand()
     return () => {
       document.title = brand()
     }
-  }, [active?.unread, locale])
+  }, [active?.unread, active?.isPlaza, locale])
   useEffect(() => {
     const search = (e: KeyboardEvent) => {
       if (document.querySelector('dialog[open]')) return
@@ -94,94 +122,139 @@ function Chat({
     setJump(undefined)
     setReplyMessage(undefined)
     setPanel((p) => (p === 'replies' ? undefined : p))
-  }, [chat.revision])
+  }, [chat.revision, chat.localCutoff])
+  useLayoutEffect(() => {
+    setPanel(undefined)
+    showPhoto(undefined)
+    setReplyMessage(undefined)
+  }, [active?.id])
+  useEffect(() => {
+    const revoke = (e: Event) => {
+      const data = (e as CustomEvent).detail
+      if (data.client === client) {
+        releaseQueue(client, data.id)
+        forgetDraft(client, data.id)
+      }
+    }
+    window.addEventListener('ducky-revoke', revoke)
+    return () => window.removeEventListener('ducky-revoke', revoke)
+  }, [client])
   useEffect(() => {
     if (photo && chat.recalled.has(photo.id)) showPhoto(undefined)
   }, [chat.recalled, photo])
   return (
     <BackgroundContext.Provider value={bg}>
       <AvatarClient.Provider value={client}>
-        <main className="shell" data-connection={chat.status}>
-          <aside className="roster">
-            <header className="club-brand">
-              <Logo size={36} />
-              <h1>{brand()}</h1>
-            </header>
-            <OnlineList chat={chat} />
-            <footer>
-              <button className="my-profile" aria-label="个人资料" onClick={() => setPanel('profile')}>
-                <Avatar user={me} size={38} />
-                <b>{me.name}</b>
-              </button>
-              <IconButton
-                label={prefs.notifications ? '关闭消息提示音' : '开启消息提示音'}
-                onClick={prefs.alerts}
+        <SocialProvider chat={chat}>
+          <main className="shell" data-connection={chat.status}>
+            <aside className="roster">
+              <header
+                className="club-brand"
+                onDragOver={(e) => {
+                  if (e.dataTransfer.types.includes('application/x-ducky-user')) e.preventDefault()
+                }}
+                onDrop={(e) => {
+                  e.preventDefault()
+                  if (Number(e.dataTransfer.getData('application/x-ducky-user')) === me.id) surprise('home')
+                }}
               >
-                {prefs.notifications ? <Bell /> : <BellOff />}
-              </IconButton>
-              <IconButton label="设置" onClick={() => setPanel('settings')}>
-                <Settings2 />
-              </IconButton>
-            </footer>
-          </aside>
-          {active ? (
-            <Conversation
-              key={active.id}
-              chat={chat}
-              compact={prefs.compact}
-              replies={(m) => {
-                setReplyMessage(m)
-                setPanel('replies')
-              }}
-              panel={setPanel}
-              showPhoto={showPhoto}
-              jump={jump}
-              clearJump={clearJump}
-            />
-          ) : (
-            <section className="blank">
-              {loading ? (
-                <Spinner />
+                <Logo size={36} />
+                <h1>{brand()}</h1>
+              </header>
+              <ResizeGrip />
+              <SocialActions />
+              {client.imV5 ? (
+                <SocialRail plazaRoster={<OnlineList chat={chat} />} />
               ) : (
-                <>
-                  <CloudOff />
-                  <p>{error || '连接中断'}</p>
-                  <button
-                    className="text-btn"
-                    onClick={() => {
-                      chat.link.current?.retry()
-                      void chat.refresh()
-                    }}
-                  >
-                    重新连接
-                  </button>
-                  <button className="text-btn" onClick={logout}>
-                    切换账号
-                  </button>
-                </>
+                <OnlineList chat={chat} />
               )}
-            </section>
-          )}
-          {panel && (
-            <Panels
-              key={panel}
-              chat={chat}
-              replyMessage={replyMessage}
-              panel={panel}
-              setPanel={setPanel}
-              prefs={prefs}
-              logout={logout}
-              jump={(m) => {
-                setPanel(undefined)
-                setJump(m)
-              }}
-              showPhoto={showPhoto}
-            />
-          )}
-          {photo && !chat.recalled.has(photo.id) && (
-            <Lightbox chat={chat} message={photo} close={() => showPhoto(undefined)} />
-          )}
-        </main>
+              <footer>
+                <button
+                  draggable
+                  onDragStart={(e) => avatarDrag(e, me.id)}
+                  className="my-profile"
+                  aria-label="个人资料"
+                  onClick={() => setPanel('profile')}
+                >
+                  <Avatar user={me} size={38} />
+                  <b>{me.name}</b>
+                </button>
+                <IconButton
+                  label={prefs.notifications ? '关闭消息提示音' : '开启消息提示音'}
+                  onClick={prefs.alerts}
+                >
+                  {prefs.notifications ? <Bell /> : <BellOff />}
+                </IconButton>
+                <IconButton label="设置" onClick={() => setPanel('settings')}>
+                  <Settings2 />
+                </IconButton>
+              </footer>
+            </aside>
+            {active ? (
+              <Conversation
+                key={active.id + ':' + (active.floor || 0) + ':' + chat.localCutoff}
+                chat={chat}
+                compact={prefs.compact}
+                replies={(m) => {
+                  setReplyMessage(m)
+                  setPanel('replies')
+                }}
+                panel={setPanel}
+                showPhoto={showPhoto}
+                jump={jump}
+                clearJump={clearJump}
+              />
+            ) : (
+              <section className="blank">
+                {loading ? (
+                  <Spinner />
+                ) : (
+                  <>
+                    <CloudOff />
+                    <p>{error || '连接中断'}</p>
+                    <button
+                      className="text-btn"
+                      onClick={() => {
+                        chat.link.current?.retry()
+                        void chat.refresh()
+                      }}
+                    >
+                      重新连接
+                    </button>
+                    <button className="text-btn" onClick={logout}>
+                      切换账号
+                    </button>
+                  </>
+                )}
+              </section>
+            )}
+            {tickets && <TicketPanel chat={chat} close={() => setTickets(false)} />}
+            {panel && (
+              <Panels
+                key={panel}
+                chat={chat}
+                replyMessage={replyMessage}
+                panel={panel}
+                setPanel={setPanel}
+                prefs={prefs}
+                logout={logout}
+                jump={(m) => {
+                  setPanel(undefined)
+                  setJump(m)
+                }}
+                showPhoto={showPhoto}
+              />
+            )}
+            {photo && !chat.recalled.has(photo.id) && (
+              <Lightbox chat={chat} message={photo} close={() => showPhoto(undefined)} />
+            )}
+            <EggLayer chat={chat} />
+            {(consent || !client.imV5) && <Guide />}
+            {client.imV5 && chat.status === 'up' && (
+              <ConsentGate notice={notice} onReady={() => allow(true)} client={client} logout={logout} />
+            )}
+          </main>
+        </SocialProvider>
       </AvatarClient.Provider>
     </BackgroundContext.Provider>
   )
@@ -235,6 +308,10 @@ function App() {
     setToast(text)
     timeout.current = window.setTimeout(() => setToast(''), 2200)
   }, [])
+  useUpdateNotice(notice)
+  const [updates, showUpdates] = useState(false)
+  const openUpdates = independent ? () => showUpdates(true) : undefined
+  const hideUpdates = () => showUpdates(false)
   const prefs: Prefs = {
     dark,
     compact,
@@ -296,9 +373,16 @@ function App() {
       viewport?.removeEventListener('scroll', resize)
     }
   }, [])
+  const loginSerial = useRef(0)
+  const [preparing, prepare] = useState(false)
   const clear = useCallback(() => {
+    loginSerial.current++
+    prepare(false)
     for (const remote of [client, pending?.remote]) {
       if (remote) {
+        releaseQueue(remote)
+        for (const key of ['draft:', 'outbox:', 'position:', 'recent-searches:'])
+          cache.clearPrefix(remote.key + key)
         cache.remove(remote.key + 'saved')
         cache.remove(remote.key + 'draft')
         cache.remove(remote.key + 'outbox')
@@ -308,6 +392,7 @@ function App() {
       }
     }
     cache.remove('session')
+    detachLocalAccount()
     cache.privateSession()
     resume(undefined)
     complete(undefined)
@@ -340,7 +425,22 @@ function App() {
         return
       }
       complete(undefined)
-      setClient(current)
+      if (!vaultSupported || !remember) {
+        setClient(current)
+        return
+      }
+      const serial = ++loginSerial.current
+      prepare(true)
+      void loadLocalAccount(current.key)
+        .catch(() => {
+          if (loginSerial.current === serial) notice(t('无法访问目录，请检查磁盘连接和读写权限。'))
+        })
+        .finally(() => {
+          if (loginSerial.current === serial) {
+            prepare(false)
+            setClient(current)
+          }
+        })
     },
     [notice],
   )
@@ -375,11 +475,21 @@ function App() {
   return (
     <>
       <WindowChrome />
-      {pending ? (
+      {updates && <UpdatePanel close={hideUpdates} back={hideUpdates} />}
+      {preparing ? (
+        <main className="blank restore">
+          <Spinner />
+        </main>
+      ) : pending ? (
         <main className="blank restore">
           {issue ? (
             <>
               <p>{issue}</p>
+              {openUpdates && (
+                <button className="text-btn" onClick={openUpdates}>
+                  检查更新
+                </button>
+              )}
               <button
                 className="text-btn"
                 onClick={() => {
@@ -409,6 +519,7 @@ function App() {
       ) : (
         <Access
           key={incomplete?.user.id || 0}
+          updates={openUpdates}
           existing={incomplete}
           issue={issue}
           login={login}
@@ -425,4 +536,87 @@ function App() {
     </>
   )
 }
-createRoot(document.getElementById('root')!).render(<App />)
+const root = createRoot(document.getElementById('root')!)
+function Recovery() {
+  const [updates, show] = useState(false)
+  const close = () => show(false)
+  return (
+    <>
+      <WindowChrome />
+      <main className="blank restore">
+        <p>{t('服务配置异常，请更新应用')}</p>
+        <button className="text-btn" onClick={() => location.reload()}>
+          {t('重试')}
+        </button>
+        <button className="text-btn" onClick={() => show(true)}>
+          {t('检查更新')}
+        </button>
+      </main>
+      {updates && <UpdatePanel close={close} back={close} />}
+    </>
+  )
+}
+function CheckedApp() {
+  const policy = usePolicy()
+  const mounted = useRef(false)
+  const background = useBackground()
+  const wasHidden = useRef(background)
+  const attempt = useRef(0)
+  useEffect(() => {
+    if (wasHidden.current && !background) void checkPolicy(true)
+    wasHidden.current = background
+  }, [background])
+  useEffect(() => {
+    if (allowed()) {
+      attempt.current = 0
+      return
+    }
+    if (background || policy.status !== 'unknown') return
+    const timeout = setTimeout(
+      () => void checkPolicy(true),
+      Math.min(60000, 3000 * 2 ** Math.min(5, attempt.current++)),
+    )
+    return () => clearTimeout(timeout)
+  }, [policy, background])
+  if (allowed()) mounted.current = true
+  useEffect(() => {
+    const refresh = () => {
+      if (!document.hidden) void checkPolicy(true)
+    }
+
+    window.addEventListener('online', refresh)
+    window.addEventListener('pageshow', refresh)
+    return () => {
+      window.removeEventListener('online', refresh)
+      window.removeEventListener('pageshow', refresh)
+    }
+  }, [])
+  return (
+    <>
+      {mounted.current ? <App /> : <WindowChrome />}
+      {canUseOffline() ? (
+        <button className="compat-offline" onClick={() => void checkPolicy(true)}>
+          {t('连接已暂停')} · {t('重试')}
+        </button>
+      ) : (
+        policy.status !== 'compatible' && <UpdatePanel close={() => {}} back={() => {}} gate={policy} />
+      )}
+    </>
+  )
+}
+{
+  root.render(
+    <>
+      <WindowChrome />
+      <main className="blank restore">
+        <Spinner />
+      </main>
+    </>,
+  )
+  void (independent ? bootstrapService() : Promise.resolve(true))
+    .catch(() => false)
+    .then(async (ready) => {
+      if (ready) await checkPolicy(true)
+      root.render(ready ? <CheckedApp /> : <Recovery />)
+    })
+}

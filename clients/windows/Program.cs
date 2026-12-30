@@ -96,10 +96,13 @@ internal sealed partial class DuckyTwisterForm : Form
         {
             // Keep the WebView2 consent prompt for intentional recordings on the packaged page.
             if (e.PermissionKind == CoreWebView2PermissionKind.Microphone &&
-                (!e.IsUserInitiated || !IsAppUrl(core.Source) || !ContainsFocus ||
+                (!e.IsUserInitiated || !IsAppUrl(core.Source) || (!ContainsFocus && !FocusedHere) ||
                  !Uri.TryCreate(e.Uri, UriKind.Absolute, out var source) || source.Scheme != Uri.UriSchemeHttps ||
                  !source.IsDefaultPort || source.Host != Host || source.UserInfo.Length != 0))
+            {
+                e.SavesInProfile = false;
                 e.State = CoreWebView2PermissionState.Deny;
+            }
             if (e.PermissionKind == CoreWebView2PermissionKind.Camera)
                 e.State = CoreWebView2PermissionState.Deny;
         };

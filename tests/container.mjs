@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
-import { randomUUID } from 'node:crypto'
+import { randomUUID, createHash } from 'node:crypto'
+import { chromium } from 'playwright'
 import { execFileSync } from 'node:child_process'
 import { createServer } from 'node:net'
 import { once } from 'node:events'
@@ -10,7 +11,7 @@ import { createRequire } from 'node:module'
 const { WebSocket } = createRequire(new URL('../server/package.json', import.meta.url))('ws')
 import { setTimeout as delay } from 'node:timers/promises'
 
-const project = 'duckytwister-local-test-' + randomUUID().slice(0, 8)
+const project = 'duckytwister-local-test-' + randomUUID()
 let activeProject = project
 const sock = createServer()
 sock.listen(0, '127.0.0.1')
@@ -22,6 +23,9 @@ const invite = randomUUID(),
   password = randomUUID()
 const env = {
   ...process.env,
+  COMPOSE_DISABLE_ENV_FILE: '1',
+  COMPOSE_PROFILES: '',
+  COMPOSE_ENV_FILES: '',
   DEPLOYMENT_MODE: 'test',
   MODERATOR_IDS: '',
   PUBLIC_PATH: '',
@@ -34,6 +38,13 @@ const env = {
   REGISTRATION: 'open',
   REGISTER_INVITE: invite,
   TRUST_PROXY: '0',
+  RETENTION_ENABLED: '0',
+  PLAZA_RETENTION_DAYS: '90',
+  CHAT_RETENTION_DAYS: '180',
+  MEDIA_RETENTION_DAYS: '30',
+  FILE_RETENTION_DAYS: '15',
+  DAILY_UPLOAD_MIB: '100',
+  USER_MEDIA_MIB: '500',
   MAX_DB_MIB: '128',
   PUBLIC_ORIGIN: base,
   DUCKYTWISTER_PORT: String(port),
@@ -71,10 +82,141 @@ async function call(path, token, body, status = 200, method = body ? 'POST' : 'G
     headers,
     signal: AbortSignal.timeout(12000),
   })
-  if(res.status!==status)console.error(path, (await res.clone().json()).code)
+  if (res.status !== status)
+    console.error(
+      path,
+      (
+        await res
+          .clone()
+          .json()
+          .catch(() => ({}))
+      ).code,
+    )
   assert.equal(res.status, status, path)
   if (res.headers.get('content-type') === 'image/webp') return (await res.arrayBuffer()).byteLength
+  if (res.headers.get('content-type')?.startsWith('audio/')) return Buffer.from(await res.arrayBuffer())
   return res.json()
+}
+// A short synthetic signal via the browser encoder. This never opens a microphone.
+async function fixtureAudio() {
+  const browser = await chromium.launch()
+  try {
+    const page = await browser.newPage()
+    return Buffer.from(
+      await page.evaluate(async () => {
+        const context = new AudioContext()
+        const output = context.createMediaStreamDestination()
+        const source = context.createOscillator()
+        source.frequency.value = 430
+        source.connect(output)
+        const recorder = new MediaRecorder(output.stream, {
+          mimeType: 'audio/webm;codecs=opus',
+          audioBitsPerSecond: 16000,
+        })
+        const chunks = []
+        recorder.ondataavailable = (e) => chunks.push(e.data)
+        const finished = new Promise((resolve, reject) => {
+          recorder.onstop = resolve
+          recorder.onerror = reject
+        })
+        await context.resume()
+        recorder.start()
+        source.start()
+        await new Promise((resolve) => setTimeout(resolve, 1250))
+        recorder.stop()
+        await finished
+        source.stop()
+        output.stream.getTracks().forEach((track) => track.stop())
+        await context.close()
+        return [...new Uint8Array(await new Blob(chunks).arrayBuffer())]
+      }),
+    )
+  } finally {
+    await browser.close()
+  }
+}
+async function prepareSocial(tokens, users) {
+  const [a, b, c] = tokens
+  const social = (token, action, args, status = 200) =>
+    call('/social', token, { action, clientId: randomUUID(), ...args }, status)
+  const [alice, bob, third] = users.map((u) => u.id)
+  const policy = await call('/privacy/policy')
+  const consent = await call('/privacy/consent', a)
+  assert.equal(consent.accepted, true)
+  // Accepted accounts receive a compact status. Compare the stored receipts
+  // against the authoritative policy endpoint, both before and after restore.
+  assert.equal(consent.dueSoon, false)
+  const records = (await call('/privacy/data', a)).records
+  assert.deepEqual(records.map((r) => r.kind).sort(), ['privacy', 'service', 'storage'])
+  for (const record of records) assert.equal(policy.consent[record.kind], record.version + '.' + record.digest)
+  const request = await social(a, 'request', { userId: bob, text: '容器测试' })
+  await social(a, 'guideDone', {})
+  await social(b, 'answer', { id: request.id, accept: true })
+  const [first, other] = await Promise.all([
+    social(a, 'direct', { userId: bob }),
+    social(b, 'direct', { userId: alice }),
+  ])
+  const dm = first.roomId
+  assert.equal(dm, other.roomId)
+  const bytes = await fixtureAudio()
+  const data = new FormData()
+  data.set('clientId', randomUUID())
+  data.set('text', '')
+  data.set('voice', new Blob([bytes], { type: 'audio/webm' }), 'test.webm')
+  const { message } = await call('/rooms/' + dm + '/messages', a, data)
+  assert(message.voice?.duration >= 1)
+  const media = '/rooms/' + dm + '/messages/' + message.id + '/voice'
+  assert.deepEqual(await call(media, b), bytes)
+  await call(media, c, undefined, 403)
+  await call('/rooms/' + dm + '/delivered', b, { messageId: message.id })
+  await call('/rooms/' + dm + '/read', b, { messageId: message.id })
+  await social(b, 'save', { roomId: dm, messageId: message.id, saved: true })
+  const { roomId: group } = await social(a, 'createGroup', {
+    name: '容器迁移测试',
+    history: 'since',
+    userIds: [bob],
+  })
+  const before = await send(a, group, '仅群主可见')
+  const invitation = (await call('/social', b)).invites.find((i) => i.roomId === group)
+  await social(b, 'answerInvite', { id: invitation.id, accept: true })
+  await social(b, 'invite', { roomId: group, userIds: [third] }, 403)
+  const visible = await send(a, group, '加入后可见')
+  const detail = await call('/social/group?roomId=' + group, a)
+  await social(a, 'role', { roomId: group, userId: bob, role: 'admin', version: detail.version })
+  await social(a, 'room', { roomId: dm, version: 0, pinned: true, dnd: true })
+  const digest = createHash('sha256').update(bytes).digest('hex')
+  console.log('Synthetic WebM:', bytes.length, 'bytes,', message.voice.duration, 's, digest', digest)
+  return async () => {
+    assert.deepEqual((await call('/privacy/policy')).consent, policy.consent)
+    assert.deepEqual((await call('/privacy/data', a)).records, records)
+    assert.equal((await call('/privacy/consent', a)).accepted, true)
+    assert.equal((await call('/social', a)).settings.guideDone, true)
+    const snapshot = await call('/social', b)
+    assert(snapshot.friends.some((f) => f.id === alice && f.roomId === dm))
+    assert(snapshot.saved.some((s) => s.roomId === dm && s.messageId === message.id))
+    assert.equal((await social(a, 'direct', { userId: bob })).roomId, dm)
+    const rooms = (await call('/rooms?imV5=1', a)).rooms
+    const restored = rooms.find((r) => r.id === dm)
+    assert(restored.pinned && restored.dnd && restored.peer.id === bob)
+    assert.equal(restored.peerDeliveredThrough, message.id)
+    assert.equal(restored.peerReadThrough, message.id)
+    assert.equal((await call('/rooms?imV5=1', b)).rooms.find((r) => r.id === dm).unread, 0)
+    assert.equal((await call('/rooms', b)).rooms.length, 1)
+    assert.deepEqual(await call(media, b), bytes)
+    await call(media, c, undefined, 403)
+    await call('/rooms/' + group + '/messages', c, undefined, 403)
+    assert.equal((await call('/social/group?roomId=' + group, b)).role, 'admin')
+    const messages = (await call('/rooms/' + group + '/messages', b)).messages
+    assert.deepEqual(
+      messages.map((m) => m.id),
+      [visible.id],
+    )
+    await call('/rooms/' + group + '/messages?around=' + before.id, b, undefined, 404)
+    await social(b, 'dissolve', { roomId: group, version: 2 }, 403)
+    console.log(
+      'Restored social state, read/delivery cursors, saved voice, private access, group roles, history floor and consent records verified.',
+    )
+  }
 }
 async function send(token, room, text, image) {
   const data = new FormData()
@@ -92,6 +234,7 @@ try {
     let code
     const service = createDuckyTwister({dataDir:process.env.DATA_DIR, mailer:{send: async msg => {code = msg.code}}})
     const url=await service.listen(0)
+    const {consent}=await (await fetch(url+'/api/privacy/policy')).json()
     async function send(path,body){
       const response = await fetch(url+'/api/'+path, {method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify(body)})
       if (!response.ok)throw Error('Seed failed '+response.status)
@@ -100,12 +243,25 @@ try {
       for(let i=0;i<8;i++){
         const email='member'+i+'@example.org'
         await send('registration/email-code',{email})
-        await send('register',{email, code, name:'测试成员'+i,password,gender:'private',avatar:12})
+        await send('register',{email, code, consent, name:'测试成员'+i,password,gender:'private',avatar:12})
       }
     }finally{await service.close()}
   `
-  runCompose(password, 'run', '--rm', '--no-deps', '-T', 'chat', 'node', '--input-type=module', '-e', seed)
-  compose('up', '--no-build', '-d')
+  runCompose(
+    password,
+    'run',
+    '--pull',
+    'never',
+    '--rm',
+    '--no-deps',
+    '-T',
+    'chat',
+    'node',
+    '--input-type=module',
+    '-e',
+    seed,
+  )
+  compose('up', '--pull', 'never', '--no-build', '-d')
   await warm()
   const endpoint = compose('port', 'chat', '47831').trim()
   assert.equal(endpoint, '127.0.0.1:' + port)
@@ -119,9 +275,11 @@ try {
   assert.deepEqual(Buffer.from(poster), await readFile('public/art/coast-small.webp'))
   await call('/register', '', { name: '未邀请测试', password }, 403)
   const tokens = []
+  const users = []
   for (let i = 0; i < 8; i++) {
-    const { token } = await call('/login', '', { name: '测试成员' + i, password })
+    const { token, user } = await call('/login', '', { name: '测试成员' + i, password })
     tokens.push(token)
+    users.push(user)
   }
   const roomSets = await Promise.all(tokens.map((token) => call('/rooms', token)))
   for (const { rooms } of roomSets) {
@@ -161,7 +319,7 @@ try {
   await delay(3100)
   const photo = await send(tokens[0], room.id, '容器图片测试', poster)
   messages.push(photo)
-  const {sticker}=await call('/me/stickers',tokens[0],{messageId:photo.id,name:'海边'})
+  const { sticker } = await call('/me/stickers', tokens[0], { messageId: photo.id, name: '海边' })
   const expected = new Set(messages.map((m) => m.id))
   for (let tick = 0; tick < 60 && seen.some((set) => set.size !== expected.size); tick++) await delay(60)
   for (const received of seen) assert.deepEqual(received, expected)
@@ -187,6 +345,7 @@ try {
     thumbnail,
   )
   for (const socket of peers) socket.close()
+  const verifySocial = await prepareSocial(tokens, users)
   if (process.argv.includes('--migrate')) {
     const folder = await mkdtemp(join(tmpdir(), 'ducky-docker-test-'))
     const file = join(folder, 'migration.zip')
@@ -200,10 +359,11 @@ try {
       // Export the live WAL, then restore into a new, unrelated Compose project.
       const digest = migrate('export', '--project', project, ack).trim().split(/\s+/).at(-1)
       assert.match(digest, /^[a-f0-9]{64}$/)
-      migrate('check', '--sha256', digest)
+      console.log(migrate('check', '--sha256', digest).trim())
       compose('stop', 'chat')
-      activeProject = project + '-restored'
-      migrate('import', '--project', activeProject, '--sha256', digest, ack)
+      const restoredProject = project + '-restored'
+      migrate('import', '--project', restoredProject, '--sha256', digest, ack)
+      activeProject = restoredProject
       console.log('Live export, SHA256 validation and restore to a fresh Docker volume passed.')
     } finally {
       await unlink(file).catch((e) => {
@@ -212,13 +372,14 @@ try {
       await rmdir(folder)
     }
   }
-  compose('up', '-d', '--force-recreate', '--no-build')
+  compose('up', '--pull', 'never', '-d', '--force-recreate', '--no-build')
   await warm()
+  await verifySocial()
   const { token } = await call('/login', '', { name: '测试成员7', password })
   assert.equal((await call('/me', tokens[0])).user.name, '测试成员0')
-  assert.equal((await call('/me/stickers',tokens[0])).stickers[0].id,sticker.id)
-  assert.equal(await call('/me/stickers/'+sticker.id+'?size=full',tokens[0]),sticker.bytes)
-  assert.equal((await call('/me/stickers',token)).stickers.length,0)
+  assert.equal((await call('/me/stickers', tokens[0])).stickers[0].id, sticker.id)
+  assert.equal(await call('/me/stickers/' + sticker.id + '?size=full', tokens[0]), sticker.bytes)
+  assert.equal((await call('/me/stickers', token)).stickers.length, 0)
   console.log('Sticker restored and scoped to its original owner.')
   const later = await call(path + '?after=' + messages[88].id, token)
   assert(later.messages.some((m) => m.id === photo.id))

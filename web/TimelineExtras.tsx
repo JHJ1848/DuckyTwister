@@ -69,8 +69,9 @@ export function useTags(chat: Rooms) {
         setInbox(e)
       }
       if (
-        e.type === 'recall' ||
+        (e.type === 'recall' && e.message.roomId === id) ||
         (e.type === 'message' &&
+          e.message.roomId === id &&
           e.message.user.id !== client.user.id &&
           e.message.mentions?.some((t) => t.userId === client.user.id))
       ) {
@@ -86,8 +87,9 @@ export function useTags(chat: Rooms) {
       epoch.current++
       listeners.current.delete(onEvent)
     }
-  }, [id, client, listeners, revision, status])
+  }, [id, client, listeners, revision, status, chat.handshake])
   async function view(userId: number) {
+    if (chat.directoryIssue) return notice(chat.directoryIssue)
     const n = ++epoch.current
     try {
       const user = await client.lookup(id, userId)
@@ -95,12 +97,13 @@ export function useTags(chat: Rooms) {
       if (user) setProfile(user)
       else notice('该用户目前不可见')
     } catch (e) {
-      if (n === epoch.current) notice(errorText(e))
+      if (n === epoch.current) {
+        chat.directoryError(e)
+        notice(errorText(e))
+      }
     }
   }
   function tag(user: User) {
-    if (!client.imV2) return notice('当前服务尚未启用提及')
-    if (user.id === client.user.id) return
     setMention({ ...user })
     setProfile(undefined)
   }
@@ -110,12 +113,21 @@ export function useTags(chat: Rooms) {
       const data = await client.mentions(id, mid)
       if (serial.current === n) setInbox(data)
     } catch (e) {
-      notice(errorText(e))
+      if (serial.current === n) notice(errorText(e))
     }
   }
   const card = profile && (
     <aside className="tag-card" aria-label="成员资料">
-      <Avatar user={profile} size={40} />
+      <span
+        draggable={profile.id !== client.user.id}
+        className="mention-avatar-source"
+        onDragStart={(e) => {
+          e.dataTransfer.setData('application/x-ducky-user', String(profile.id))
+          e.dataTransfer.effectAllowed = 'copy'
+        }}
+      >
+        <Avatar user={profile} size={40} />
+      </span>
       <div>
         <b>{profile.name}</b>
         <small>{profile.online ? '在线' : '离线'}</small>

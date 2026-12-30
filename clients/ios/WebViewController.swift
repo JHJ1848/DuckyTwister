@@ -1,4 +1,6 @@
 import AVFoundation
+import PhotosUI
+import UniformTypeIdentifiers
 import UIKit
 import WebKit
 
@@ -22,9 +24,11 @@ private enum DuckyTwisterBuild {
             let version = value["version"] as? String,
             let channel = value["channel"] as? String,
             let origin = value["origin"] as? String,
-            version == "0.4.0"
+            value["build"] as? Int == 109,
+            let track = value["track"] as? String, ["stable", "beta", "dev"].contains(track),
+            version == "0.6.0"
         else {
-            return State(mayLoadWeb: false, notice: "离线包缺少有效的 0.4.0 构建配置，请从最终 dist 重新准备 iOS 工程。")
+            return State(mayLoadWeb: false, notice: "离线包缺少有效的 0.6.0 构建配置，请从最终 dist 重新准备 iOS 工程。")
         }
 
         if channel == "preview" {
@@ -58,7 +62,8 @@ private enum DuckyTwisterBuild {
     }
 }
 
-final class WebViewController: UIViewController, WKNavigationDelegate, WKUIDelegate, WKScriptMessageHandler, WKScriptMessageHandlerWithReply {
+final class WebViewController: UIViewController, WKNavigationDelegate, WKUIDelegate, WKScriptMessageHandler, WKScriptMessageHandlerWithReply,
+    PHPickerViewControllerDelegate, UIImagePickerControllerDelegate, UINavigationControllerDelegate, UIDocumentPickerDelegate {
     private var webView: WKWebView!
     private let resourceHandler = BundleWebHandler()
     private var startupNotice: String?
@@ -96,6 +101,8 @@ final class WebViewController: UIViewController, WKNavigationDelegate, WKUIDeleg
         startupNotice = buildState.notice
 
         let content = WKUserContentController()
+        content.addScriptMessageHandler(self, contentWorld: .page, name: "duckyPhotos")
+        content.add(self, name: "duckyFiles")
         content.addScriptMessageHandler(self, contentWorld: .page, name: "duckyVoice")
         content.add(self, contentWorld: .defaultClient, name: "duckyVoiceGesture")
         content.addUserScript(WKUserScript(
@@ -103,7 +110,7 @@ final class WebViewController: UIViewController, WKNavigationDelegate, WKUIDeleg
             for (const eventName of ['pointerdown', 'click']) {
                 window.addEventListener(eventName, event => {
                     if (!event.isTrusted || !(event.target instanceof Element)) return;
-                    const button = event.target.closest('button[data-voice-start], .voice-hold, button[aria-label="语音消息"], button[aria-label="重新录制"]');
+                    const button = event.target.closest('button[data-voice-start]:not([aria-expanded]), .voice-hold');
                     if (button) window.webkit.messageHandlers.duckyVoiceGesture.postMessage(true);
                 }, true);
             }
@@ -111,8 +118,10 @@ final class WebViewController: UIViewController, WKNavigationDelegate, WKUIDeleg
             injectionTime: .atDocumentStart, forMainFrameOnly: true, in: .defaultClient
         ))
         for event in [UIApplication.didEnterBackgroundNotification, AVAudioSession.interruptionNotification] {
-            NotificationCenter.default.addObserver(self, selector: #selector(cancelVoice), name: event, object: nil)
+            NotificationCenter.default.addObserver(self, selector: #selector(interruptVoice), name: event, object: nil)
         }
+        NotificationCenter.default.addObserver(self, selector: #selector(refreshVoicePermission),
+                                               name: UIApplication.didBecomeActiveNotification, object: nil)
         content.add(self, name: "duckytwisterClipboard")
         content.add(self, name: "duckytwisterAppearance")
         content.addUserScript(WKUserScript(
@@ -163,6 +172,214 @@ final class WebViewController: UIViewController, WKNavigationDelegate, WKUIDeleg
         present(alert, animated: true)
     }
 
+    private typealias Reply = (Any?, String?) -> Void
+    private var photoReply: Reply?
+    private var pickedFiles: [String: URL] = [:]
+    private var exportURL: URL?
+    private var exportStream: FileHandle?
+    private var exportID: String?
+    private var exportRemaining = 0
+
+    private func clearPhotos() {
+        for url in pickedFiles.values { try? FileManager.default.removeItem(at: url) }
+        pickedFiles.removeAll()
+    }
+
+    private func resolvePhotos(_ items: [[String: Any]], error: String? = nil) {
+        let reply = photoReply
+        photoReply = nil
+        if error != nil { clearPhotos() }
+        reply?(items, error)
+    }
+
+    private func photoCommand(_ command: String, reply: @escaping Reply) {
+        if command == "clear" { clearPhotos(); reply(true, nil); return }
+        if command.hasPrefix("read:") {
+            let fields = command.split(separator: ":")
+            guard fields.count == 3, let file = pickedFiles[String(fields[1])],
+                  let offset = UInt64(fields[2]), offset < 32 * 1024 * 1024 else {
+                reply(nil, "invalid-photo")
+                return
+            }
+            do {
+                let stream = try FileHandle(forReadingFrom: file)
+                defer { try? stream.close() }
+                try stream.seek(toOffset: offset)
+                guard let chunk = try stream.read(upToCount: 192 * 1024), !chunk.isEmpty else {
+                    reply(nil, "empty-photo")
+                    return
+                }
+                reply(chunk.base64EncodedString(), nil)
+            } catch { reply(nil, "unreadable-photo") }
+            return
+        }
+        guard photoReply == nil, presentedViewController == nil, UIApplication.shared.applicationState == .active else {
+            reply(nil, "busy")
+            return
+        }
+        clearPhotos()
+        photoReply = reply
+        if command == "pick" {
+            var config = PHPickerConfiguration()
+            config.filter = .images
+            config.selectionLimit = 9
+            config.selection = .ordered
+            config.preferredAssetRepresentationMode = .current
+            let picker = PHPickerViewController(configuration: config)
+            picker.delegate = self
+            present(picker, animated: true)
+        } else if command == "camera" && UIImagePickerController.isSourceTypeAvailable(.camera) {
+            AVCaptureDevice.requestAccess(for: .video) { [weak self] granted in
+                DispatchQueue.main.async {
+                    guard let self, self.photoReply != nil else { return }
+                    guard granted, self.presentedViewController == nil, self.view.window != nil else {
+                        self.resolvePhotos([], error: "camera-permission")
+                        return
+                    }
+                    let camera = UIImagePickerController()
+                    camera.sourceType = .camera
+                    camera.mediaTypes = [UTType.image.identifier]
+                    camera.delegate = self
+                    self.present(camera, animated: true)
+                }
+            }
+        } else { resolvePhotos([], error: "unavailable") }
+    }
+
+    func picker(_ picker: PHPickerViewController, didFinishPicking results: [PHPickerResult]) {
+        picker.dismiss(animated: true)
+        loadPhotos(results, items: [])
+    }
+
+    // Provider URLs are only valid for the callback. Stage one file at a time and let the page
+    // request bounded chunks, preserving order and the original encoded image representation.
+    private func loadPhotos(_ results: [PHPickerResult], items: [[String: Any]]) {
+        guard photoReply != nil else { return }
+        guard items.count < results.count else { resolvePhotos(items); return }
+        let provider = results[items.count].itemProvider
+        guard let identifier = provider.registeredTypeIdentifiers.first(where: { UTType($0)?.conforms(to: .image) == true }),
+              let type = UTType(identifier), let mime = type.preferredMIMEType else {
+            resolvePhotos([], error: "unsupported-photo")
+            return
+        }
+        let token = UUID().uuidString
+        let target = FileManager.default.temporaryDirectory.appendingPathComponent(token)
+        let name = (provider.suggestedName ?? token) as NSString
+        let fileName = name.pathExtension.isEmpty ? "\(name).\(type.preferredFilenameExtension ?? "jpg")" : name.lastPathComponent
+        provider.loadFileRepresentation(forTypeIdentifier: identifier) { [weak self] url, error in
+            do {
+                guard let url, let size = try url.resourceValues(forKeys: [.fileSizeKey]).fileSize,
+                      size > 0, size <= 32 * 1024 * 1024 else { throw CocoaError(.fileReadCorruptFile) }
+                try FileManager.default.copyItem(at: url, to: target)
+                DispatchQueue.main.async {
+                    guard let self, self.photoReply != nil else {
+                        try? FileManager.default.removeItem(at: target)
+                        return
+                    }
+                    self.pickedFiles[token] = target
+                    self.loadPhotos(results, items: items + [["token": token, "name": fileName, "type": mime, "size": size]])
+                }
+            } catch {
+                try? FileManager.default.removeItem(at: target)
+                DispatchQueue.main.async { self?.resolvePhotos([], error: "unreadable-photo") }
+            }
+        }
+    }
+
+    func imagePickerControllerDidCancel(_ picker: UIImagePickerController) {
+        picker.dismiss(animated: true)
+        resolvePhotos([])
+    }
+
+    func imagePickerController(_ picker: UIImagePickerController, didFinishPickingMediaWithInfo info: [UIImagePickerController.InfoKey: Any]) {
+        picker.dismiss(animated: true)
+        let token = UUID().uuidString
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent(token)
+        guard let image = info[.originalImage] as? UIImage, let data = image.jpegData(compressionQuality: 0.95),
+              data.count <= 32 * 1024 * 1024, (try? data.write(to: url, options: .atomic)) != nil else {
+            resolvePhotos([], error: "camera-image")
+            return
+        }
+        pickedFiles[token] = url
+        resolvePhotos([["token": token, "name": "camera.jpg", "type": "image/jpeg", "size": data.count]])
+    }
+
+    private func fileEvent(_ id: String, _ action: String, ok: Bool, cancelled: Bool = false) {
+        let detail: [String: Any] = ["id": id, "action": action, "ok": ok, "cancelled": cancelled]
+        guard let data = try? JSONSerialization.data(withJSONObject: detail),
+              let json = String(data: data, encoding: .utf8), webView.url == DuckyTwisterWeb.entry else { return }
+        webView.evaluateJavaScript("window.dispatchEvent(new CustomEvent('ducky-file',{detail:\(json)}))")
+    }
+
+    private func clearExport() {
+        try? exportStream?.close()
+        exportStream = nil
+        if let url = exportURL { try? FileManager.default.removeItem(at: url.deletingLastPathComponent()) }
+        exportURL = nil
+        exportID = nil
+    }
+
+    private func fileCommand(_ body: [String: Any]) {
+        guard let id = body["id"] as? String, let action = body["action"] as? String,
+              id.range(of: #"^[a-zA-Z0-9_.:-]{1,100}$"#, options: .regularExpression) != nil else { return }
+        do {
+            switch action {
+            case "start":
+                guard exportID == nil, let name = body["name"] as? String,
+                      !name.isEmpty, name != ".", name != "..", name.utf8.count <= 255,
+                      !name.contains("/"), !name.contains("\\"), !name.contains(":"),
+                      let size = body["size"] as? Int, (0...67108864).contains(size) else {
+                    fileEvent(id, action, ok: false)
+                    return
+                }
+                let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+                try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false)
+                let url = folder.appendingPathComponent(name)
+                exportID = id
+                exportURL = url
+                exportRemaining = size
+                try Data().write(to: url, options: .withoutOverwriting)
+                exportStream = try FileHandle(forWritingTo: url)
+            case "chunk":
+                guard id == exportID, let stream = exportStream, let encoded = body["data"] as? String,
+                      encoded.count <= 175000, let data = Data(base64Encoded: encoded),
+                      data.count <= min(131072, exportRemaining) else { throw CocoaError(.fileWriteUnknown) }
+                try stream.write(contentsOf: data)
+                exportRemaining -= data.count
+            case "end":
+                guard id == exportID, let url = exportURL, exportRemaining == 0,
+                      exportStream != nil, presentedViewController == nil else { throw CocoaError(.fileWriteUnknown) }
+                try exportStream?.close()
+                exportStream = nil
+                let picker = UIDocumentPickerViewController(forExporting: [url], asCopy: true)
+                picker.delegate = self
+                present(picker, animated: true)
+                return
+            case "cancel" where id == exportID:
+                clearExport()
+                fileEvent(id, action, ok: true, cancelled: true)
+                return
+            default:
+                fileEvent(id, action, ok: false)
+                return
+            }
+            fileEvent(id, action, ok: true)
+        } catch {
+            if id == exportID { clearExport() }
+            fileEvent(id, action, ok: false)
+        }
+    }
+
+    func documentPicker(_ controller: UIDocumentPickerViewController, didPickDocumentsAt urls: [URL]) {
+        if let id = exportID { fileEvent(id, "end", ok: !urls.isEmpty) }
+        clearExport()
+    }
+
+    func documentPickerWasCancelled(_ controller: UIDocumentPickerViewController) {
+        if let id = exportID { fileEvent(id, "end", ok: false, cancelled: true) }
+        clearExport()
+    }
+
     private var gestureExpires = Date.distantPast
     private var permissionTicket: UUID?
     private var recorder: AVAudioRecorder?
@@ -170,7 +387,24 @@ final class WebViewController: UIViewController, WKNavigationDelegate, WKUIDeleg
     private var completedVoice: Data?
     private var previousAudioCategory: AVAudioSession.Category?
 
-    @objc private func cancelVoice() {
+    @objc private func interruptVoice() {
+        if !Thread.isMainThread {
+            DispatchQueue.main.async { [weak self] in self?.interruptVoice() }
+            return
+        }
+        cancelVoice()
+        if webView?.url == DuckyTwisterWeb.entry {
+            webView.evaluateJavaScript("window.dispatchEvent(new Event('duckytwister-pause'))")
+        }
+    }
+
+    @objc private func refreshVoicePermission() {
+        if webView?.url == DuckyTwisterWeb.entry && AVAudioSession.sharedInstance().recordPermission == .granted {
+            webView.evaluateJavaScript("window.dispatchEvent(new Event('duckytwister-microphone-granted'))")
+        }
+    }
+
+    private func cancelVoice() {
         gestureExpires = .distantPast
         permissionTicket = nil
         endRecording(keep: false)
@@ -201,49 +435,46 @@ final class WebViewController: UIViewController, WKNavigationDelegate, WKUIDeleg
         }
         gestureExpires = .distantPast
         completedVoice = nil
-        let ticket = UUID()
-        permissionTicket = ticket
         let session = AVAudioSession.sharedInstance()
-        session.requestRecordPermission { [weak self] allowed in
-            DispatchQueue.main.async {
-                guard let self, self.permissionTicket == ticket else { reply(nil, "录音已取消"); return }
-                self.permissionTicket = nil
-                guard allowed, self.webView.url == DuckyTwisterWeb.entry,
-                      UIApplication.shared.applicationState == .active else {
-                    reply(nil, "请允许使用麦克风并保持应用在前台")
-                    return
-                }
-                let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".m4a")
-                do {
-                    self.previousAudioCategory = session.category
-                    try session.setCategory(.record, mode: .default)
-                    try session.setActive(true)
-                    let active = try AVAudioRecorder(url: url, settings: [
-                        AVFormatIDKey: kAudioFormatMPEG4AAC, AVSampleRateKey: 24000,
-                        AVNumberOfChannelsKey: 1, AVEncoderBitRateKey: 24000
-                    ])
-                    self.recorder = active
-                    active.isMeteringEnabled = true
-                    guard active.record(forDuration: 60) else {
-                        self.cancelVoice()
-                        reply(nil, "无法开始录音")
-                        return
-                    }
-                    self.voiceTimer = Timer.scheduledTimer(withTimeInterval: 60, repeats: false) { [weak self] _ in
-                        self?.endRecording(keep: true)
-                    }
-                    reply(true, nil)
-                } catch {
-                    self.cancelVoice()
-                    try? FileManager.default.removeItem(at: url)
-                    reply(nil, "麦克风不可用")
-                }
+        guard session.recordPermission == .granted, webView.url == DuckyTwisterWeb.entry,
+              UIApplication.shared.applicationState == .active else {
+            reply(nil, "请允许使用麦克风并保持应用在前台")
+            return
+        }
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".m4a")
+        do {
+            self.previousAudioCategory = session.category
+            try session.setCategory(.record, mode: .default)
+            try session.setActive(true)
+            let active = try AVAudioRecorder(url: url, settings: [
+                AVFormatIDKey: kAudioFormatMPEG4AAC, AVSampleRateKey: 24000,
+                AVNumberOfChannelsKey: 1, AVEncoderBitRateKey: 24000
+            ])
+            self.recorder = active
+            active.isMeteringEnabled = true
+            guard active.record(forDuration: 60) else {
+                self.cancelVoice()
+                reply(nil, "无法开始录音")
+                return
             }
+            self.voiceTimer = Timer.scheduledTimer(withTimeInterval: 60, repeats: false) { [weak self] _ in
+                self?.endRecording(keep: true)
+            }
+            reply(true, nil)
+        } catch {
+            self.cancelVoice()
+            try? FileManager.default.removeItem(at: url)
+            reply(nil, "麦克风不可用")
         }
     }
 
     func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage,
                                replyHandler: @escaping (Any?, String?) -> Void) {
+        if message.name == "duckyPhotos", message.frameInfo.isMainFrame, message.webView === webView,
+           webView.url == DuckyTwisterWeb.entry, let command = message.body as? String {
+            photoCommand(command, reply: replyHandler)
+            return
+        }
         guard message.name == "duckyVoice", message.frameInfo.isMainFrame, message.webView === webView,
               webView.url == DuckyTwisterWeb.entry, let command = message.body as? String else {
             replyHandler(nil, "录音请求无效")
@@ -253,6 +484,32 @@ final class WebViewController: UIViewController, WKNavigationDelegate, WKUIDeleg
         case "cancel":
             cancelVoice()
             replyHandler(true, nil)
+        case "settings":
+            guard Date() < gestureExpires, UIApplication.shared.applicationState == .active,
+                  let url = URL(string: UIApplication.openSettingsURLString) else {
+                replyHandler(false, nil)
+                return
+            }
+            gestureExpires = .distantPast
+            UIApplication.shared.open(url)
+            replyHandler(true, nil)
+        case "permission":
+            guard Date() < gestureExpires, permissionTicket == nil, recorder == nil,
+                  UIApplication.shared.applicationState == .active else {
+                replyHandler(false, nil)
+                return
+            }
+            gestureExpires = .distantPast
+            let ticket = UUID()
+            permissionTicket = ticket
+            AVAudioSession.sharedInstance().requestRecordPermission { [weak self] granted in
+                DispatchQueue.main.async {
+                    guard let self, self.permissionTicket == ticket else { replyHandler(false, nil); return }
+                    self.permissionTicket = nil
+                    if granted { self.gestureExpires = Date().addingTimeInterval(2) }
+                    replyHandler(granted, nil)
+                }
+            }
         case "start":
             startVoice(replyHandler)
         case "meter":
@@ -285,6 +542,10 @@ final class WebViewController: UIViewController, WKNavigationDelegate, WKUIDeleg
     }
 
     func stop() {
+        resolvePhotos([], error: "cancelled")
+        clearExport()
+        webView?.configuration.userContentController.removeScriptMessageHandler(forName: "duckyPhotos", contentWorld: .page)
+        webView?.configuration.userContentController.removeScriptMessageHandler(forName: "duckyFiles")
         cancelVoice()
         NotificationCenter.default.removeObserver(self)
         webView?.configuration.userContentController.removeScriptMessageHandler(forName: "duckyVoice", contentWorld: .page)
@@ -296,7 +557,10 @@ final class WebViewController: UIViewController, WKNavigationDelegate, WKUIDeleg
 
     func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {
         guard message.frameInfo.isMainFrame else { return }
-        if message.name == "duckyVoiceGesture", message.webView === webView,
+        if message.name == "duckyFiles", message.webView === webView, webView.url == DuckyTwisterWeb.entry,
+           let body = message.body as? [String: Any] {
+            fileCommand(body)
+        } else if message.name == "duckyVoiceGesture", message.webView === webView,
            webView.url == DuckyTwisterWeb.entry, UIApplication.shared.applicationState == .active {
             gestureExpires = Date().addingTimeInterval(2)
         } else if message.name == "duckytwisterClipboard", let text = message.body as? String, text.count <= 100_000 {

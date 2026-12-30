@@ -1,6 +1,7 @@
 import { getLocale, t } from './i18n'
 export type Gender = 'male' | 'female' | 'private'
 export type Profile = {
+  expectedAvatarVersion?: string | null
   name: string
   gender: Gender
   avatar: number
@@ -28,6 +29,7 @@ export type Action = {
   messageId: number | null
 }
 export interface User {
+  bot?: boolean
   moderator?: boolean
   mutedUntil?: number | null
   gender?: Gender | null
@@ -50,6 +52,7 @@ export type Sticker = {
   bytes: number
 }
 export type StickerChange = {
+  expectedOrder?: number[]
   id?: number
   name?: string
   keywords?: string[]
@@ -63,11 +66,14 @@ export interface Member extends User {
   online: boolean
 }
 export interface Photo {
+  mime?: string
+  original?: { bytes: number; mime: string }
   width: number
   height: number
   bytes: number
 }
 export interface Quote {
+  fileName?: string
   officialSticker?: string
   stickerId?: number
   id: number
@@ -81,6 +87,9 @@ export type Mention = { userId: number; start: number; end: number }
 export type Voice = { duration: number; mime: string; file?: File }
 export type Inbox = { count: number; ids: number[] }
 export interface Message {
+  expired?: boolean
+  xPost?: { id: string; createdAt: string }
+  document?: { name: string; bytes: number; mime: string }
   officialSticker?: string
   stickerId?: number
   animated?: boolean
@@ -97,6 +106,22 @@ export interface Message {
   createdAt: number
 }
 export interface Room {
+  kind?: 'direct' | 'group' | 'plaza'
+  role?: 'owner' | 'admin' | 'member'
+  peer?: User
+  mutedUntil?: number | null
+  pinned?: boolean
+  pinOrder?: number
+  hidden?: boolean
+  dnd?: boolean
+  version?: number
+  floor?: number
+  announcement?: string
+  intro?: string
+  history?: 'since' | 'all'
+  peerDeliveredThrough?: number
+  peerReadThrough?: number
+  readThrough?: number
   id: number
   name: string
   code: string
@@ -109,7 +134,7 @@ export interface Room {
   unread: number
   createdAt: number
 }
-export type Session = { base: string; user: User; token: string; remember?: boolean }
+export type Session = { fresh?: boolean; base: string; user: User; token: string; remember?: boolean }
 export type RoomInfo = { room: Room; members: Member[] }
 export type Query = {
   filters?: string
@@ -124,9 +149,11 @@ export type Query = {
   q?: string
   limit?: number
 }
-export type Page = { nextScore?: number; messages: Message[]; more: boolean; moreAfter?: boolean }
+export type Page = { micro?: boolean; nextScore?: number; messages: Message[]; more: boolean; moreAfter?: boolean }
 export type Attachment = { file: File; info: Photo }
 export type Post = {
+  source?: { file: File; original: boolean; compact: boolean }
+  document?: File
   stickerId?: number
   sticker?: Sticker
   officialSticker?: string
@@ -137,7 +164,20 @@ export type Post = {
   file?: Attachment
   replyTo?: Quote
 }
+export type FeedbackItem = {
+  id: number
+  text: string
+  private: boolean
+  hasScreenshot: boolean
+  createdAt: number
+  status: 'pending' | 'done'
+  reply?: string
+  updates: string[]
+}
 export type Incoming =
+  | { type: 'social'; cursor: number }
+  | { type: 'receipt'; roomId: number; userId: number; deliveredThrough: number; readThrough: number }
+  | { type: 'feedback' }
   | { type: 'stickers' }
   | ({ type: 'myPresence' } & Presence)
   | ({ type: 'mentions'; roomId: number } & Inbox)
@@ -145,7 +185,7 @@ export type Incoming =
   | { type: 'profile'; user: User }
   | { type: 'rooms'; roomId: number; readThrough?: number }
   | { type: 'presence'; roomId: number; onlineCount: number }
-  | { type: 'typing'; roomId: number; user: User }
+  | { type: 'typing'; active?: boolean; roomId: number; user: User }
   | { type: 'blocks' | 'reports' }
   | { type: 'accountDeleted'; userId: number }
   | { type: 'mute'; mutedUntil: number | null }
@@ -153,10 +193,27 @@ export type Incoming =
 export type Link = {
   activity: (away: boolean) => void
   disconnect: () => void
-  typing: (id: number) => void
+  typing: (id: number, active?: boolean) => void
+  focus: (roomId: number) => void
+  delivered: (roomId: number, messageId: number) => void
   retry: () => void
 }
 export interface Client {
+  imV5?: boolean
+  fresh?: boolean
+  social<T>(path: string, body?: unknown): Promise<T>
+  clearMedia(): void
+  mediaCache(): Promise<number>
+  imV4?: boolean
+  botEnabled?: boolean
+  feedback(): Promise<FeedbackItem[]>
+  submitFeedback(text: string, screenshot?: File): Promise<{ id: number }>
+  download(
+    message: Message,
+    kind: 'file' | 'image' | 'original',
+    signal?: AbortSignal,
+    onProgress?: (received: number, total: number) => void,
+  ): Promise<Blob>
   imV3?: boolean
   presence(patch?: Partial<Presence>): Promise<Presence>
   stickers(): Promise<Sticker[]>
@@ -193,7 +250,8 @@ export interface Client {
   voice(message: Message): Promise<Blob>
   history(id: number, params?: Query, signal?: AbortSignal): Promise<Page>
   post(room: number, post: Post, progress?: (percent: number) => void): Promise<Message>
-  photo(message: Message, large: boolean): Promise<Blob | string>
+  albumPreview?(message: Message, micro: boolean, signal: AbortSignal, force: boolean): Promise<HTMLImageElement>
+  photo(message: Message, large: boolean, signal?: AbortSignal): Promise<Blob | string>
   connect(event: (e: Incoming) => void): Link
   logout(): Promise<void>
 }
@@ -202,6 +260,7 @@ export function errorText(e: unknown) {
 }
 export function quote(m: Message): Quote {
   return {
+    fileName: m.document?.name,
     officialSticker: m.officialSticker,
     stickerId: m.stickerId,
     id: m.id,
@@ -211,15 +270,19 @@ export function quote(m: Message): Quote {
     hasVoice: !!m.voice,
   }
 }
-export function excerpt(m: Pick<Message, 'image' | 'text' | 'voice' | 'stickerId' | 'officialSticker'>) {
+export function excerpt(
+  m: Pick<Message, 'image' | 'text' | 'voice' | 'document' | 'stickerId' | 'officialSticker'>,
+) {
   return (
-    (m.officialSticker || m.stickerId
-      ? t('[表情]') + ' '
-      : m.voice
-        ? t('[语音]') + ' '
-        : m.image
-          ? t('[图片]') + ' '
-          : '') + m.text
+    (m.document
+      ? t('文件') + ' · ' + m.document.name + ' '
+      : m.officialSticker || m.stickerId
+        ? t('[表情]') + ' '
+        : m.voice
+          ? t('[语音]') + ' '
+          : m.image
+            ? t('[图片]') + ' '
+            : '') + m.text
   ).trim()
 }
 export function bytes(n: number) {
@@ -257,17 +320,43 @@ export const nativeApp = ['android', 'windows', 'ios'].includes(native)
 declare const __DUCKY_ORIGIN__: string
 declare const __DUCKY_VERSION__: string
 export const version = __DUCKY_VERSION__
+declare const __DUCKY_BUILD__: number
+declare const __DUCKY_TRACK__: 'stable' | 'beta' | 'dev'
+export const build = __DUCKY_BUILD__
+export const track = __DUCKY_TRACK__
 export const production = __DUCKY_SERVER_WEB__ || Boolean(__DUCKY_ORIGIN__)
-export const defaultServer =
+export let defaultServer =
   __DUCKY_ORIGIN__ ||
   (nativeApp && location.protocol !== 'http:'
     ? native === 'ios'
       ? ''
       : 'http://127.0.0.1:47831'
     : new URL('.', location.href).href.replace(/\/$/, ''))
+export function selectService(url: string) {
+  defaultServer = url
+}
 const transient = new Map<string, string>()
 let transientPrefix = ''
+export const accountStore: {
+  current?: {
+    accepts: (key: string) => boolean
+    values: Map<string, string>
+    edit: (key: string, value: string | null) => void
+  }
+} = {}
 export const cache = {
+  clearPrefix(prefix: string) {
+    for (const key of transient.keys()) if (key.startsWith(prefix)) transient.delete(key)
+    try {
+      const store = accountStore.current
+      if (store?.accepts(prefix)) {
+        for (const name of [...store.values.keys()]) if (name.startsWith(prefix)) store.edit(name, null)
+        return
+      }
+      for (const k of Object.keys(localStorage))
+        if (k.startsWith('duckytwister:' + prefix)) localStorage.removeItem(k)
+    } catch {}
+  },
   privateSession(prefix = '') {
     transient.clear()
     transientPrefix = prefix
@@ -278,7 +367,10 @@ export const cache = {
         const value = transient.get(key)
         return value === undefined ? fallback : JSON.parse(value)
       }
-      const v = localStorage.getItem('duckytwister:' + key)
+      const store = accountStore.current
+      const v = store?.accepts(key)
+        ? (store.values.get(key) ?? null)
+        : localStorage.getItem('duckytwister:' + key)
       return v !== null ? JSON.parse(v) : fallback
     } catch {
       return fallback
@@ -290,7 +382,9 @@ export const cache = {
         transient.set(key, JSON.stringify(value))
         return true
       }
-      localStorage.setItem('duckytwister:' + key, JSON.stringify(value))
+      const store = accountStore.current
+      if (store?.accepts(key)) store.edit(key, JSON.stringify(value))
+      else localStorage.setItem('duckytwister:' + key, JSON.stringify(value))
       return true
     } catch {
       return false
@@ -299,7 +393,9 @@ export const cache = {
   remove(key: string) {
     transient.delete(key)
     try {
-      localStorage.removeItem('duckytwister:' + key)
+      const store = accountStore.current
+      if (store?.accepts(key)) store.edit(key, null)
+      else localStorage.removeItem('duckytwister:' + key)
     } catch {
       /* Private WebView storage can be disabled. */
     }

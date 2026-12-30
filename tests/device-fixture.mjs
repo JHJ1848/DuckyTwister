@@ -30,6 +30,7 @@ async function call(path, token = '', data) {
   return res.json()
 }
 const users = []
+const { consent } = await call('/privacy/policy')
 for (const [name, avatar] of [
   ['小满', 0],
   ['DuckyTwisterQA', 1],
@@ -38,7 +39,7 @@ for (const [name, avatar] of [
   const email = 'fixture' + avatar + '@example.org'
   await call('/registration/email-code', '', { email })
   users.push(
-    await call('/register', '', { name, avatar, gender: 'private', password: testSecret, email, code }),
+    await call('/register', '', { name, avatar, gender: 'private', password: testSecret, email, code, consent }),
   )
 }
 const host = users[0].token

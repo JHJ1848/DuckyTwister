@@ -15,11 +15,15 @@ ROOT = Path(__file__).resolve().parent
 PROJECT = ROOT.parents[1]
 TOOLS, CACHE, SIGNING = ROOT / ".tools", ROOT / ".cache", PROJECT / "private/android-signing"
 DIST, ICON = PROJECT / "dist", PROJECT / "assets/icon.png"
-PREVIOUS = PROJECT / "artifacts/android/Ducky Twister-0.3.0-preview.apk"
-OUTPUT = PROJECT / "artifacts/android/Ducky Twister-0.4.0-preview.apk"
+PREVIOUS = PROJECT / "artifacts/transition-108/DuckyTwister-Android.apk"
+OUTPUT = PROJECT / "artifacts/android/Ducky Twister-0.6.0-preview.apk"
 PACKAGE = "com.duckytwister.chat.preview"
-PREVIOUS_VERSION_CODE, PREVIOUS_VERSION_NAME = 3, "0.3.0"
-VERSION_CODE, VERSION_NAME = 6, "0.4.0"
+PREVIOUS_VERSION_CODE, PREVIOUS_VERSION_NAME = 108, "0.6.0"
+RELEASE = json.loads((PROJECT / "release.json").read_text(encoding="utf-8"))
+VERSION_CODE, VERSION_NAME = RELEASE["build"], RELEASE["version"]
+if (type(VERSION_CODE) is not int or not 109 <= VERSION_CODE <= 65535 or VERSION_NAME != "0.6.0"
+        or RELEASE.get("track") not in {"stable", "beta", "dev"}):
+    raise SystemExit("Unexpected release version/build/track.")
 CONFIG_ROTATION_KEYBOARD = 0x10 | 0x20 | 0x80 | 0x400 | 0x800
 JDK = Path(os.getenv("DUCKYTWISTER_JAVA_HOME", os.getenv("JAVA_HOME", ""))) / "bin"
 DEPS = {
@@ -60,9 +64,10 @@ def parse_build_metadata(raw, source):
         metadata = json.loads(raw.decode("utf-8"))
     except (UnicodeDecodeError, json.JSONDecodeError) as error:
         raise SystemExit("Invalid public build metadata in " + str(source) + ": " + str(error))
-    if not isinstance(metadata, dict) or set(metadata) != {"version", "channel", "origin"}:
-        raise SystemExit(str(source) + " must contain only version, channel, and origin.")
+    if not isinstance(metadata, dict) or set(metadata) != {"version", "build", "track", "channel", "origin"}:
+        raise SystemExit(str(source) + " must contain only version, build, track, channel, and origin.")
     if (not isinstance(metadata["version"], str) or metadata["version"] != VERSION_NAME
+            or metadata["build"] != VERSION_CODE or metadata["track"] != RELEASE["track"]
             or not isinstance(metadata["channel"], str)
             or metadata["channel"] not in {"preview", "candidate", "release"}):
         raise SystemExit(str(source) + " has an unexpected version or channel.")
@@ -84,7 +89,7 @@ def parse_build_metadata(raw, source):
             raise SystemExit(str(source) + " origin must be a credential-free HTTPS origin, optionally ending in /ducky.")
     if metadata["channel"] == "preview" and origin:
         raise SystemExit(str(source) + " preview origin must be empty to preserve local reverse forwarding.")
-    if metadata["channel"] == "candidate" and not origin:
+    if metadata["channel"] in {"candidate", "release"} and not origin:
         raise SystemExit(str(source) + " candidate origin must select the HTTPS review backend.")
     return metadata
 
@@ -172,8 +177,8 @@ def inspect_apk(apk, version_code, version_name, expected_channel=None):
     package_name, actual_code, actual_name = match.group(1), int(match.group(2)), match.group(3)
     permissions = [line for line in badging.splitlines() if line.startswith("uses-permission:")]
     expected_permissions = ["uses-permission: name='android.permission.INTERNET'"]
-    if version_code == VERSION_CODE:
-        expected_permissions.append("uses-permission: name='android.permission.RECORD_AUDIO'")
+    expected_permissions.append("uses-permission: name='android.permission.RECORD_AUDIO'")
+    expected_permissions.append("uses-permission: name='android.permission.REQUEST_INSTALL_PACKAGES'")
     launchable = next((line for line in badging.splitlines()
                        if line.startswith("launchable-activity:")), "")
     if (package_name != PACKAGE or actual_code != version_code or actual_name != version_name
@@ -195,6 +200,10 @@ def inspect_apk(apk, version_code, version_name, expected_channel=None):
                           b"Lcom/duckytwister/chat/preview/MainActivity;")
         if not dex.startswith(b"dex\n") or any(marker not in dex for marker in native_markers):
             raise SystemExit("APK DEX or native WebView entry is invalid: " + str(apk))
+        if version_code == VERSION_CODE and any(marker not in dex for marker in (
+                b"android.provider.action.PICK_IMAGES", b"android.media.action.IMAGE_CAPTURE",
+                b"android.intent.action.CREATE_DOCUMENT", b"ducky-update", b"ducky-file")):
+            raise SystemExit("Missing native photo, document or updater integration")
         resources = archive.getinfo("resources.arsc")
         table = archive.read(resources)
         if not any("Ducky Twister".encode(enc) in table for enc in ("utf-8", "utf-16le")):
@@ -215,16 +224,16 @@ def inspect_apk(apk, version_code, version_name, expected_channel=None):
         metadata = None
         if version_code == VERSION_CODE:
             if "assets/build.json" not in page_names:
-                raise SystemExit("0.4 APK is missing its public build metadata.")
+                raise SystemExit("0.6 APK is missing its public build metadata.")
             metadata = parse_build_metadata(archive.read("assets/build.json"), str(apk) + "!/assets/build.json")
             if metadata["version"] != version_name or (expected_channel and metadata["channel"] != expected_channel):
-                raise SystemExit("Packaged build metadata does not match the 0.4 APK.")
+                raise SystemExit("Packaged build metadata does not match the 0.6 APK.")
         page_digest = hashlib.sha256()
         for name in sorted(page_names):
             page_digest.update(name.encode("utf-8") + b"\0" + archive.read(name))
     channel = metadata["channel"] if metadata else expected_channel
     if not channel:
-        raise SystemExit("The 0.3 baseline channel must be declared for upgrade verification.")
+        raise SystemExit("The build 108 baseline channel must be declared for upgrade verification.")
     network = inspect_network_policy(apk, channel)
     return {"package": package_name, "version_code": actual_code, "version_name": actual_name,
             "permissions": permissions, "launchable": launchable, "page_count": len(page_names),
@@ -243,35 +252,35 @@ def signer_fingerprint(apk):
 
 
 def verify_previous():
-    facts = inspect_apk(PREVIOUS, PREVIOUS_VERSION_CODE, PREVIOUS_VERSION_NAME, "preview")
+    facts = inspect_apk(PREVIOUS, PREVIOUS_VERSION_CODE, PREVIOUS_VERSION_NAME, "candidate")
     fingerprint = signer_fingerprint(PREVIOUS)
-    print("Verified 0.3 upgrade base:", PREVIOUS, "pages", facts["page_count"],
+    print("Verified build 108 upgrade base:", PREVIOUS, "pages", facts["page_count"],
           "signer SHA-256", fingerprint)
     return facts, fingerprint
 
 
 def verify_upgrade(previous, candidate):
-    before = inspect_apk(previous, PREVIOUS_VERSION_CODE, PREVIOUS_VERSION_NAME, "preview")
+    before = inspect_apk(previous, PREVIOUS_VERSION_CODE, PREVIOUS_VERSION_NAME, "candidate")
     after = inspect_apk(candidate, VERSION_CODE, VERSION_NAME)
     if (before["package"] != after["package"]
             or after["version_code"] <= before["version_code"]
-            or before["permissions"] + ["uses-permission: name='android.permission.RECORD_AUDIO'"] != after["permissions"]
+            or before["permissions"] != after["permissions"]
             or before["launchable"] != after["launchable"]
             or before["config_changes"] != after["config_changes"]
             or before["soft_input"] != after["soft_input"]):
         raise SystemExit("APK pair is not a compatible in-place upgrade.")
     if after["channel"] == "preview" and not after["loopback_cleartext"]:
-        raise SystemExit("Preview 0.4 APK lost the 0.3 local reverse-forwarding exception.")
+        raise SystemExit("Preview 0.6 APK lost the previous local reverse-forwarding exception.")
     if after["channel"] in {"candidate", "release"} and after["loopback_cleartext"]:
-        raise SystemExit("Candidate/release 0.4 APK still allows the local debugging address.")
+        raise SystemExit("Candidate/release 0.6 APK still allows the local debugging address.")
     previous_fingerprint = signer_fingerprint(previous)
     candidate_fingerprint = signer_fingerprint(candidate)
     if previous_fingerprint != candidate_fingerprint:
-        raise SystemExit("0.3 and 0.4 APK signing certificates differ; refusing upgrade artifact.")
-    print("Upgrade preflight passed: same app ID and signer; version", before["version_name"],
-          "->", after["version_name"], "; microphone permission added; launcher and native entry match.")
+        raise SystemExit("Previous and candidate APK signing certificates differ; refusing upgrade artifact.")
+    print("Upgrade preflight passed: same app ID and signer; build", before["version_code"],
+          "->", after["version_code"], "; permissions unchanged; launcher and native entry match.")
     print("Packaged page resources:", before["page_count"], "->", after["page_count"],
-          "files; 0.4 SHA-256", after["page_digest"])
+          "files; 0.6 SHA-256", after["page_digest"])
 
 
 def verify(apk):
@@ -282,7 +291,7 @@ def verify(apk):
         actual = {name for name in archive.namelist() if name.startswith("assets/")}
         if actual != expected.keys() or any(archive.read(k) != v.read_bytes() for k, v in expected.items()):
             raise SystemExit("Embedded web files differ from dist/")
-    print("Verified 0.4 manifest, INTERNET + RECORD_AUDIO, aligned resources, DEX, native entry and",
+    print("Verified 0.6 manifest, INTERNET + RECORD_AUDIO + REQUEST_INSTALL_PACKAGES, aligned resources, DEX, native entry and",
           facts["page_count"], "web files.")
     return facts
 
@@ -302,7 +311,10 @@ def build(work, metadata):
     aapt, android = TOOLS / "aapt2.exe", TOOLS / "android.jar"
     unsigned, signed = work / "unsigned.apk", work / "preview.apk"
     run(aapt, "compile", "--dir", res, "-o", work / "res.zip")
-    run(aapt, "link", "-I", android, "--manifest", ROOT / "AndroidManifest.xml",
+    manifest = work / "AndroidManifest.xml"
+    template = (ROOT / "AndroidManifest.xml").read_text(encoding="utf-8")
+    manifest.write_text(re.sub(r'android:versionCode="[0-9]+"', f'android:versionCode="{VERSION_CODE}"', template), encoding="utf-8")
+    run(aapt, "link", "-I", android, "--manifest", manifest,
         "--java", work / "generated", "-o", unsigned, work / "res.zip")
     classes = work / "classes"
     run(JDK / "javac", "--release", "8", "-encoding", "UTF-8", "-classpath", android,
@@ -327,7 +339,7 @@ def build(work, metadata):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--verify", "--preflight", dest="preflight", action="store_true",
-                        help="Verify the 0.4 APK and its in-place upgrade from 0.3 without signing")
+                        help="Verify the 0.6 APK and its in-place upgrade from build 108 without signing")
     args = parser.parse_args()
     if not ICON.is_file():
         raise SystemExit("Missing assets/icon.png.")

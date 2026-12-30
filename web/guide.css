@@ -1,0 +1,151 @@
+.guide[open] {
+  position: fixed;
+  inset: 0;
+  display: block;
+  background: transparent;
+  color: var(--strong);
+  border: none;
+  padding: 0;
+  margin: 0;
+  width: 100vw;
+  height: 100dvh;
+  max-width: none;
+  max-height: none;
+  overflow: hidden;
+}
+.guide::backdrop {
+  background: transparent;
+}
+.guide-ring {
+  position: fixed;
+  border-radius: 15px;
+  box-shadow:
+    0 0 0 200vmax #0a10199e,
+    0 0 0 2px #ffffffce;
+  outline: 2px solid #fffb;
+  pointer-events: none;
+}
+.guide-card {
+  position: fixed;
+  background: var(--raised);
+  border: 1px solid var(--line);
+  box-shadow: 0 15px 50px #0002;
+  border-radius: 21px;
+  padding: 20px;
+  overflow: auto;
+  overscroll-behavior: contain;
+  backdrop-filter: blur(22px);
+}
+.guide-card h3 {
+  font-size: 19px;
+  line-height: 1.4;
+  margin: 14px 0 7px;
+}
+.guide-card p {
+  font-size: 14px;
+  line-height: 1.65;
+  margin: 0;
+  color: var(--muted);
+}
+.guide-card button {
+  font-size: 14px;
+  min-height: 34px;
+}
+.guide-label,
+.guide-card footer,
+.guide-try {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.guide-label {
+  font-size: 13px;
+  color: var(--muted);
+}
+.guide-label button {
+  margin-left: auto;
+}
+.guide-card footer {
+  justify-content: space-between;
+  margin-top: 15px;
+}
+.guide-card footer .primary {
+  width: auto;
+  margin: 0;
+  padding: 0 19px;
+  height: 38px;
+}
+.guide-try {
+  padding: 8px 12px;
+  margin-top: 12px;
+  border: 1px dashed var(--line);
+  border-radius: 14px;
+  color: var(--muted);
+  font-size: 13px;
+}
+.guide-try button {
+  cursor: grab;
+}
+.guide-try img {
+  pointer-events: none;
+}
+.guide-card[data-side]::before {
+  content: '';
+  position: absolute;
+  left: var(--tip);
+  width: 24px;
+  height: 3px;
+  background: var(--strong);
+  border-radius: 10px;
+  opacity: 0.35;
+  transform: translateX(-50%);
+}
+.guide-card[data-side='above']::before {
+  bottom: 5px;
+}
+.guide-card[data-side='below']::before {
+  top: 5px;
+}
+
+.manual-tools {
+  display: flex;
+  gap: 8px;
+  margin-bottom: 10px;
+}
+.manual-tools .search-field {
+  flex: 1;
+  min-width: 0;
+}
+.manual-tools select {
+  font: inherit;
+  color: inherit;
+  border-radius: 12px;
+  padding: 0 6px;
+  background: var(--raised);
+  border: 1px solid var(--line);
+}
+.manual-view details {
+  border-top: 1px solid var(--line);
+  padding: 14px 1px;
+}
+.manual-view summary {
+  font-weight: 600;
+  cursor: pointer;
+}
+.manual-view summary small {
+  float: right;
+  color: var(--muted);
+  font-weight: 400;
+}
+.manual-view h4 {
+  font-size: 14px;
+  margin: 15px 0 4px;
+}
+.manual-view p {
+  white-space: pre-line;
+  overflow-wrap: anywhere;
+  font-size: 14px;
+  line-height: 1.7;
+  color: var(--muted);
+  margin: 0;
+}

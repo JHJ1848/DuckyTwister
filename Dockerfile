@@ -5,7 +5,7 @@ COPY server/package.json server/package-lock.json ./
 RUN npm ci --omit=dev --ignore-scripts --no-audit --no-fund && \
     node -e "require('sharp'); require('ws'); require('nodemailer')" && \
     npm cache clean --force && mkdir -p /var/lib/duckytwister && chown node:node /var/lib/duckytwister
-COPY server/*.js server/schema.sql server/mail-template.json ./
+COPY server/*.js server/schema.sql server/social.sql server/lifecycle.sql server/mail-template.json server/tibo.png ./
 COPY ops/recovery.mjs ../ops/recovery.mjs
 ARG WEB_ROOT=dist
 COPY ${WEB_ROOT}/ ../dist/

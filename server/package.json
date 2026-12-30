@@ -1,7 +1,7 @@
 {
   "name": "duckytwister-server",
   "private": true,
-  "version": "0.4.0",
+  "version": "0.6.0",
   "type": "module",
   "engines": {
     "node": ">=22.22.1"

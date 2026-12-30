@@ -105,6 +105,7 @@ export function MentionHighlights({
 }
 
 type MenuProps = {
+  issue?: string
   chat: Rooms
   recent?: User[]
   area: RefObject<HTMLTextAreaElement | null>
@@ -113,7 +114,7 @@ type MenuProps = {
   choose: (user: User) => void
 }
 
-export function MentionMenu({ chat, recent, area, query, close, choose }: MenuProps) {
+export function MentionMenu({ issue, chat, recent, area, query, close, choose }: MenuProps) {
   const { client, me, active, members, profiles, revision } = chat
   const roomId = active!.id
   const [remote, setRemote] = useState<Member[]>([])
@@ -122,7 +123,7 @@ export function MentionMenu({ chat, recent, area, query, close, choose }: MenuPr
   const [after, setAfter] = useState(0)
   const [state, setState] = useState<'loading' | 'more' | 'done' | 'error'>('loading')
   const panel = useRef<HTMLDivElement>(null)
-  const supported = !!client.imV2
+  const supported = !issue && !!client.imV2
   useEffect(() => {
     if (!supported) return
     const controller = new AbortController()
@@ -133,8 +134,11 @@ export function MentionMenu({ chat, recent, area, query, close, choose }: MenuPr
           if (controller.signal.aborted) return
           setRemote((old) => (after ? old.concat(rows) : rows))
           setState(rows.length >= 40 ? 'more' : 'done')
-        } catch {
-          if (!controller.signal.aborted) setState('error')
+        } catch (e) {
+          if (!controller.signal.aborted) {
+            chat.directoryError(e)
+            setState('error')
+          }
         }
       },
       after ? 0 : 145,
@@ -143,7 +147,7 @@ export function MentionMenu({ chat, recent, area, query, close, choose }: MenuPr
       clearTimeout(timer)
       controller.abort()
     }
-  }, [client, roomId, query, after, revision, supported])
+  }, [client, roomId, query, after, revision, supported, chat.directoryError])
 
   const candidates = useMemo(() => {
     const result: { user: User; group: string }[] = []
@@ -207,7 +211,7 @@ export function MentionMenu({ chat, recent, area, query, close, choose }: MenuPr
         </IconButton>
       </div>
       {!supported ? (
-        <p>当前服务暂不支持提及，可发送普通文字</p>
+        <p>{issue || '当前服务暂不支持提及，可发送普通文字'}</p>
       ) : (
         <>
           <div role="listbox" id="mention-options" aria-label="提及成员" className="mention-list">

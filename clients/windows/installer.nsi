@@ -7,17 +7,11 @@ Unicode true
 !define APPS "Software\DuckyTwister\Chat\Preview"
 
 Name "$(ProductTitle)"
-!ifdef CANDIDATE_R4
-  OutFile "${ARTIFACT}\Ducky Twister-0.4.0-windows-x64-r4.exe"
-  VIProductVersion "0.4.0.4"
-  VIAddVersionKey "FileVersion" "0.4.0.4"
-  VIAddVersionKey "ProductVersion" "0.4.0 Preview R4"
-!else
-  OutFile "${ARTIFACT}\Ducky Twister-0.4.0-windows-x64.exe"
-  VIProductVersion "0.4.0.0"
-  VIAddVersionKey "FileVersion" "0.4.0.0"
-  VIAddVersionKey "ProductVersion" "0.4.0 Preview"
-!endif
+OutFile "${ARTIFACT}\Ducky Twister-0.6.0-windows-x64.exe"
+VIProductVersion "0.6.0.${BUILD}"
+VIAddVersionKey "FileVersion" "0.6.0.${BUILD}"
+VIAddVersionKey "ProductVersion" "0.6.0.${BUILD}"
+VIAddVersionKey "Comments" "${TRACK}"
 InstallDir "$LOCALAPPDATA\Programs\DuckyTwisterPreview"
 RequestExecutionLevel user
 SetCompressor /SOLID lzma
@@ -32,13 +26,17 @@ Var DialogMode
 Var Instances
 Var Existing
 Var Separate
+Var UpgradeOnly
 
 !define MUI_ABORTWARNING
 !insertmacro MUI_PAGE_WELCOME
 Page custom SelectInstance SetDirectory
 !define MUI_DIRECTORYPAGE_TEXT_TOP "$(DirectoryHint)"
+!define MUI_PAGE_CUSTOMFUNCTION_PRE SkipUpgradeDirectory
 !insertmacro MUI_PAGE_DIRECTORY
 !insertmacro MUI_PAGE_INSTFILES
+!define MUI_FINISHPAGE_RUN "$INSTDIR\DuckyTwister.exe"
+!define MUI_FINISHPAGE_RUN_NOTCHECKED
 !insertmacro MUI_PAGE_FINISH
 !insertmacro MUI_UNPAGE_CONFIRM
 !insertmacro MUI_UNPAGE_INSTFILES
@@ -119,6 +117,20 @@ Function .onInit
   SetErrorLevel 31
   Abort
   ClearErrors
+  ${GetOptions} "$R0" "/UPDATEINSTANCE=" $R1
+  ${IfNot} ${Errors}
+    IfFileExists "$R1\.duckytwister-preview-install" +3
+    SetErrorLevel 31
+    Abort
+    StrCpy $UpgradeOnly "yes"
+    StrCpy $INSTDIR "$R1"
+    ClearErrors
+    ${GetOptions} "$R0" "/RELAUNCH=" $R2
+    ${If} $R2 == "1"
+      StrCpy $Operation "refresh"
+    ${EndIf}
+  ${EndIf}
+  ClearErrors
   ReadRegDWORD $R0 HKLM "SOFTWARE\Microsoft\NET Framework Setup\NDP\v4\Full" "Release"
   ${If} ${Errors}
   ${OrIf} $R0 < 528040
@@ -128,7 +140,13 @@ Function .onInit
   ${EndIf}
 FunctionEnd
 
+Function SkipUpgradeDirectory
+  StrCmp $UpgradeOnly "yes" 0 +2
+  Abort
+FunctionEnd
+
 Function SelectInstance
+  StrCmp $UpgradeOnly "yes" skip
   StrCmp $Operation "install" 0 skip
   !insertmacro MUI_HEADER_TEXT "$(ChooseMode)" "$(ChooseHint)"
   nsDialogs::Create 1018
@@ -214,6 +232,10 @@ Section "DuckyTwister"
   File /r "${STAGE}\*.*"
   WriteUninstaller "$PLUGINSDIR\payload\Uninstall.exe"
   !insertmacro Deploy
+  ${If} $Operation == "refresh"
+    SetOutPath "$INSTDIR"
+    Exec '"$INSTDIR\DuckyTwister.exe"'
+  ${EndIf}
 SectionEnd
 
 Function un.onInit

@@ -84,6 +84,7 @@ export function Empty({ icon, title, children }: { icon: ReactNode; title: strin
   )
 }
 export function Dialog({
+  locked = false,
   close,
   title,
   className = '',
@@ -92,6 +93,7 @@ export function Dialog({
 }: {
   close: () => void
   title: string
+  locked?: boolean
   className?: string
   children: ReactNode
   back?: () => void
@@ -138,9 +140,11 @@ export function Dialog({
             </IconButton>
           )}
           <h2>{title}</h2>
-          <IconButton label="关闭" onClick={close}>
-            <X />
-          </IconButton>
+          {!locked && (
+            <IconButton label="关闭" onClick={close}>
+              <X />
+            </IconButton>
+          )}
         </header>
         {children}
       </div>
@@ -203,11 +207,36 @@ export function SearchField({
   max?: number
   inputRef?: React.RefObject<HTMLInputElement | null>
 }) {
+  const fallback = useRef<HTMLInputElement>(null)
+  const field = inputRef ?? fallback
+  const keyboard = useRef(false)
+  // Text inputs also match :focus-visible on mouse clicks. Tab may originate outside this field.
+  useLayoutEffect(() => {
+    const key = (event: KeyboardEvent) => {
+      keyboard.current = event.key === 'Tab'
+    }
+    const pointer = () => {
+      keyboard.current = false
+    }
+    document.addEventListener('keydown', key, true)
+    document.addEventListener('pointerdown', pointer, true)
+    return () => {
+      document.removeEventListener('keydown', key, true)
+      document.removeEventListener('pointerdown', pointer, true)
+    }
+  }, [])
   return (
-    <div className="search-box">
+    <div
+      className="search-box"
+      onPointerDownCapture={(e) => e.currentTarget.removeAttribute('data-tab-focus')}
+      onFocus={(e) =>
+        e.currentTarget.toggleAttribute('data-tab-focus', keyboard.current && e.target === field.current)
+      }
+      onBlur={(e) => e.currentTarget.removeAttribute('data-tab-focus')}
+    >
       <Search size={17} />
       <input
-        ref={inputRef}
+        ref={field}
         type="text"
         data-focus={auto ? 'true' : undefined}
         enterKeyHint="search"
@@ -217,25 +246,27 @@ export function SearchField({
         maxLength={max}
         onChange={(e) => change(e.target.value)}
         onKeyDown={(e) => {
-          if (e.key === 'Escape' && value) {
+          if (e.key === 'Escape' && value && !e.nativeEvent.isComposing) {
             e.preventDefault()
             change('')
           }
         }}
       />
-      {value ? (
-        <IconButton
-          label="清空搜索"
-          onClick={() => {
-            change('')
-            inputRef?.current?.focus()
-          }}
-        >
-          <X size={15} />
-        </IconButton>
-      ) : (
-        shortcut
-      )}
+      <span className="search-end">
+        {value ? (
+          <IconButton
+            label="清空搜索"
+            onClick={() => {
+              change('')
+              field.current?.focus({ preventScroll: true })
+            }}
+          >
+            <X size={15} />
+          </IconButton>
+        ) : (
+          shortcut
+        )}
+      </span>
     </div>
   )
 }

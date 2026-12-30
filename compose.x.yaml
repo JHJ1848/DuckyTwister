@@ -1,0 +1,41 @@
+services:
+  chat:
+    environment:
+      X_AUTHOR_ID: ${X_AUTHOR_ID:?Pin the verified X author first}
+      X_RELAY_TOKEN_FILE: /run/secrets/x_relay_token
+    secrets: [x_relay_token]
+  x-relay:
+    image: duckytwister-x-relay:0.6.0
+    build:
+      context: ./x-relay
+      args:
+        NODE_IMAGE: ${NODE_IMAGE:-node:24-bookworm-slim}
+    depends_on:
+      chat:
+        condition: service_healthy
+    restart: unless-stopped
+    init: true
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    pids_limit: 64
+    mem_limit: 256m
+    tmpfs: ["/tmp:size=16m,noexec,nosuid"]
+    volumes:
+      - xcursor:/var/lib/x-relay
+    environment:
+      TIBO_SERVER: http://chat:47831
+      X_RELAY_ENABLED: ${X_RELAY_ENABLED:?Enable the listener explicitly}
+      X_AUTHOR_ID: ${X_AUTHOR_ID:-}
+      X_INTERVAL_SECONDS: ${X_INTERVAL_SECONDS:-300}
+    secrets: [x_relay_token, x_bearer]
+    logging:
+      driver: json-file
+      options: { max-size: "5m", max-file: "2" }
+volumes:
+  xcursor:
+secrets:
+  x_relay_token:
+    file: ./private/x_relay_token
+  x_bearer:
+    file: ./private/x_bearer

@@ -16,6 +16,8 @@ export function uiLabels(): Plugin {
       const replace = (n: ts.Node, value: string) => edits.push({ start: n.getStart(sf), end: n.end, value })
       function visit(n: ts.Node) {
         const parent = n.parent
+        if(file==='Guide'&&ts.isVariableDeclaration(n)&&n.name.getText(sf)==='steps')return
+        if(file==='Help'&&ts.isStringLiteralLike(n)&&['全部','网页'].includes(n.text))return
         if (ts.isCallExpression(n) && n.expression.getText(sf) === 't') return
         if (
           file === 'remote' &&

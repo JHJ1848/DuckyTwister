@@ -1,3 +1,11 @@
+import { LocalStoragePanel } from './LocalStoragePanel'
+import { vaultSupported } from './localVault'
+import { Help } from './Help'
+import { ResourcesViewer } from './ResourcesViewer'
+import { PrivacyPanel } from './Privacy'
+import { useSocial } from './Social'
+import { avatarDrag, surprise } from './Workspace'
+import { cache } from './model'
 import { General } from './Background'
 import { brand, t, number } from './i18n'
 import { useEffect, useState } from 'react'
@@ -8,11 +16,13 @@ import {
   Check,
   ChevronRight,
   CircleUserRound,
+  HardDrive,
   Info,
   ShieldBan,
   ShieldCheck,
   Images,
   LogOut,
+  MessageCircleMore,
   Moon,
   Settings2,
   Sun,
@@ -27,6 +37,8 @@ import { Avatar, Dialog, Empty, IconButton, PhotoView, Row, SearchField, Spinner
 import { ProfileFields, initialDetails, validDetails } from './Profile'
 import { RepliesPanel, SearchPanel } from './Search'
 import { VoicePlayer } from './Voice'
+import { FileCard } from './FileCard'
+import { Resources } from './Resources'
 
 export type Panel =
   | 'info'
@@ -42,6 +54,10 @@ export type Panel =
   | 'blocks'
   | 'moderation'
   | 'updates'
+  | 'storage'
+  | 'privacy'
+  | 'help'
+  | 'appearance'
 export type Prefs = {
   dark: boolean
   theme: () => void
@@ -64,7 +80,11 @@ type Props = {
   showPhoto: (m: Message) => void
   replyMessage?: Message
 }
+function feedback() {
+  window.dispatchEvent(new Event('ducky-feedback'))
+}
 export function OnlineList({ chat }: { chat: Rooms }) {
+  const social = useSocial()
   const { members, me, active, status } = chat
   const [filter, find] = useState('')
   const up = status === 'up'
@@ -78,7 +98,17 @@ export function OnlineList({ chat }: { chat: Rooms }) {
       )}
       <div className="member-list">
         {people?.map((person) => (
-          <div key={person.id}>
+          <div
+            key={person.id}
+            role={chat.client.imV5 ? 'button' : undefined}
+            tabIndex={chat.client.imV5 ? 0 : undefined}
+            draggable
+            onDragStart={(e) => avatarDrag(e, person.id)}
+            onClick={() => chat.client.imV5 && social.profile(person)}
+            onKeyDown={(e) => {
+              if (chat.client.imV5 && e.key === 'Enter') social.profile(person)
+            }}
+          >
             <span
               className="online-face"
               data-state={person.status || 'online'}
@@ -121,12 +151,39 @@ export function OnlineList({ chat }: { chat: Rooms }) {
 }
 export function Panels({ chat, panel, setPanel, prefs, logout, jump, showPhoto, replyMessage }: Props) {
   const { me, notice } = chat
+  const social = useSocial()
+  const [editAvatar] = useState(me.avatarVersion ?? null)
+  const [eggs, setEggs] = useState(() => cache.get(chat.client.key + 'eggs', true))
   const [busy, setBusy] = useState(false)
   const [error, fail] = useState('')
   const [details, fill] = useState(() => initialDetails(me))
   const [cropping, setCropping] = useState(false)
   const close = () => setPanel()
   const back = () => setPanel('settings')
+  if (panel === 'help') return <Help close={close} back={back} />
+  if (panel === 'storage' && vaultSupported)
+    return <LocalStoragePanel key={chat.client.key} account={chat.client.key} close={close} back={back} />
+  if (panel === 'privacy')
+    return <PrivacyPanel client={chat.client} close={close} back={back} account={() => setPanel('account')} />
+  if (panel === 'appearance')
+    return (
+      <Dialog title="外观与交互" close={close} back={back}>
+        <div className="panel-body">
+          <Row icon={<Sun />} label="深色模式" checked={prefs.dark} onClick={prefs.theme} />
+          <Row icon={<Volume2 />} label="操作音效" checked={prefs.effects} onClick={prefs.sounds} />
+          <Row
+            icon={<Info />}
+            label="小鸟彩蛋"
+            checked={eggs}
+            onClick={() => {
+              cache.set(chat.client.key + 'eggs', !eggs)
+              setEggs(!eggs)
+            }}
+          />
+        </div>
+      </Dialog>
+    )
+  if (panel === 'album') return <Resources key={chat.revision} chat={chat} close={close} jump={jump} />
   if (panel === 'search') return <SearchPanel chat={chat} close={close} jump={jump} showPhoto={showPhoto} />
   if (panel === 'replies')
     return replyMessage ? (
@@ -154,7 +211,11 @@ export function Panels({ chat, panel, setPanel, prefs, logout, jump, showPhoto, 
             if (busy || cropping) return
             setBusy(true)
             try {
-              await chat.profile(validDetails(details))
+              const data = validDetails(details)
+              await chat.profile({
+                ...data,
+                ...(chat.client.imV5 && data.avatarData ? { expectedAvatarVersion: editAvatar } : {}),
+              })
               close()
               notice('个人资料已更新')
             } catch (e) {
@@ -164,6 +225,18 @@ export function Panels({ chat, panel, setPanel, prefs, logout, jump, showPhoto, 
             }
           }}
         >
+          {chat.client.imV5 && (
+            <button
+              className="text-btn"
+              type="button"
+              onClick={() => {
+                close()
+                social.profile(me)
+              }}
+            >
+              我的互动
+            </button>
+          )}
           <ProfileFields user={me} value={details} change={fill} editing={setCropping} />
           {error && (
             <p className="error" role="alert">
@@ -190,6 +263,23 @@ export function Panels({ chat, panel, setPanel, prefs, logout, jump, showPhoto, 
             <ChevronRight size={18} />
           </button>
           <div className="rows">
+            {chat.client.imV5 && (
+              <>
+                <Row
+                  icon={<Settings2 />}
+                  label="社交与隐私"
+                  onClick={() => {
+                    close()
+                    social.privacy()
+                  }}
+                />
+                <Row icon={<ShieldCheck />} label="隐私与数据" onClick={() => setPanel('privacy')} />
+              </>
+            )}
+            {vaultSupported && (
+              <Row icon={<HardDrive />} label="存储与数据" onClick={() => setPanel('storage')} />
+            )}
+            <Row label="外观与交互" icon={<Sun />} onClick={() => setPanel('appearance')} />
             <Row icon={<Settings2 />} label="通用设置" onClick={() => setPanel('general')} />
             <Row icon={<Bell />} label="消息提示音" onClick={prefs.alerts} checked={prefs.notifications} />
             <Row icon={<AtSign />} label="@ 提示音" onClick={prefs.mentionAlerts} checked={prefs.mentions} />
@@ -213,7 +303,9 @@ export function Panels({ chat, panel, setPanel, prefs, logout, jump, showPhoto, 
             {me.moderator && (
               <Row label="广场管理" icon={<ShieldCheck />} onClick={() => setPanel('moderation')} />
             )}
+            <Row icon={<Info />} label="帮助与使用手册" onClick={() => setPanel('help')} />
             <Row label="版本与更新" icon={<Info />} onClick={() => setPanel('updates')} />
+            <Row label={t('反馈问题')} icon={<MessageCircleMore />} onClick={feedback} />
             <Row label="退出登录" icon={<LogOut />} danger onClick={() => setPanel('exit')} />
           </div>
           <p className="app-version">
@@ -226,7 +318,7 @@ export function Panels({ chat, panel, setPanel, prefs, logout, jump, showPhoto, 
     return (
       <Dialog title="退出登录？" close={close} className="small-dialog">
         <div className="panel-body">
-          <p className="desc">退出后会清除本机草稿和收藏，聊天记录仍保留在广场。</p>
+          <p className="desc">退出后清除本机草稿，云端记录不受影响。</p>
           <button className="primary destructive" onClick={logout}>
             退出登录
           </button>
@@ -245,128 +337,100 @@ export function Panels({ chat, panel, setPanel, prefs, logout, jump, showPhoto, 
         </div>
       </Dialog>
     )
-  return (
-    <HistoryPanel
-      key={chat.revision}
-      chat={chat}
-      mode={panel}
-      close={close}
-      jump={jump}
-      showPhoto={showPhoto}
-    />
-  )
+  return <SavedPanel key={chat.revision} chat={chat} close={close} jump={jump} />
 }
 
-function HistoryPanel({
-  chat,
-  mode,
-  close,
-  jump,
-  showPhoto,
-}: Pick<Props, 'chat' | 'jump' | 'showPhoto'> & { mode: 'saved' | 'album'; close: () => void }) {
-  const photos = mode === 'album',
-    book = mode === 'saved'
+function SavedPanel({ chat, close, jump }: Pick<Props, 'chat' | 'jump'> & { close: () => void }) {
   const [q, search] = useState('')
   const [result, setResult] = useState<Message[]>([])
-  const [more, paging] = useState(false)
   const [busy, waiting] = useState(true)
-  const [before, older] = useState<number>()
   const [error, fail] = useState('')
   const { active, client, saved, recalled, removeSaved, profiles } = chat
   const id = active?.id
   useEffect(() => {
+    if (!saved.length) {
+      const timer = setTimeout(() => surprise('peek'), 300)
+      return () => clearTimeout(timer)
+    }
+  }, [saved.length])
+  useEffect(() => {
     if (!id) return
-    let live = true
+    const controller = new AbortController()
     waiting(true)
-    const timer = setTimeout(async () => {
+    async function load() {
       try {
         fail('')
-        if (book) {
-          const index = new Map<number, Message>()
-          for (let i = 0; i < saved.length && live; i += 100) {
-            const page = await client.history(id, { ids: saved.slice(i, i + 100).join(',') })
-            for (const m of page.messages) if (!m.recalled) index.set(m.id, m)
-          }
-          if (!live) return
-          setResult(saved.map((key) => index.get(key)).filter((m): m is Message => !!m))
-          removeSaved(saved.filter((key) => !index.has(key)))
-        } else {
-          const page = await client.history(id, {
-            limit: 30,
-            images: 1,
-            before,
-          })
-          if (!live) return
-          paging(page.more)
-          setResult((old) => [...(before ? old : []), ...page.messages.slice().reverse()])
+        const index = new Map<number, Message>()
+        for (let i = 0; i < saved.length && !controller.signal.aborted; i += 100) {
+          const page = await client.history(id!, { ids: saved.slice(i, i + 100).join(',') }, controller.signal)
+          for (const m of page.messages) if (!m.recalled) index.set(m.id, m)
         }
+        if (controller.signal.aborted) return
+        setResult(saved.map((key) => index.get(key)).filter((m): m is Message => !!m))
+        removeSaved(saved.filter((key) => !index.has(key)))
       } catch (e) {
-        if (live) fail(errorText(e))
+        if (!controller.signal.aborted) fail(errorText(e))
       } finally {
-        if (live) waiting(false)
+        if (!controller.signal.aborted) waiting(false)
       }
-    }, 0)
-    return () => {
-      live = false
-      clearTimeout(timer)
     }
-  }, [id, client, book, before, book ? saved : null, removeSaved])
+    void load()
+    return () => controller.abort()
+  }, [id, client, saved, removeSaved])
   const items = result
-    .filter((m) => !m.recalled && !recalled.has(m.id) && (!book || saved.includes(m.id)))
+    .filter((m) => !m.recalled && !recalled.has(m.id) && saved.includes(m.id))
     .map((m) => ({ ...m, user: profiles.get(m.user.id) || m.user }))
-    .filter((m) => !book || (m.user.name + ' ' + m.text).toLowerCase().includes(q.trim().toLowerCase()))
+    .filter((m) =>
+      (m.user.name + ' ' + m.text + ' ' + (m.document?.name || ''))
+        .toLowerCase()
+        .includes(q.trim().toLowerCase()),
+    )
   return (
-    <Dialog className="history-dialog" title={photos ? '相册' : '我的收藏'} close={close}>
+    <Dialog className="history-dialog" title="我的收藏" close={close}>
       <div className="panel-body">
-        {!photos && <SearchField placeholder="搜索我的收藏" value={q} auto change={search} />}
-        {book && <p className="hint">收藏仅保存在这台设备，退出登录后清空。</p>}
+        <SearchField placeholder="搜索我的收藏" value={q} auto change={search} />
+        <p className="hint">
+          {client.imV5
+            ? t('仅显示当前会话的收藏，原消息失效后无法查看。')
+            : t('收藏仅保存在这台设备，退出登录后清空。')}
+        </p>
         {error && <p className="error">{error}</p>}
-        <div className={photos ? 'album' : 'found'}>
-          {items.map((m) =>
-            photos ? (
-              <PhotoView key={m.id} message={m} client={client} open={() => showPhoto(m)} />
-            ) : (
-              <div key={m.id} className={m.voice ? 'found-row with-voice' : 'found-row'}>
-                <button onClick={() => jump(m)}>
-                  <Avatar user={m.user} size={34} />
-                  <span>
-                    <b>{m.user.name}</b>
-                    <small>
-                      {day(m.createdAt)} {time(m.createdAt)}
-                    </small>
-                    <span>{excerpt(m) || (m.voice ? '语音' : '')}</span>
-                  </span>
-                </button>
-                {book && (
-                  <IconButton label="取消收藏" onClick={() => chat.bookmark(m)}>
-                    <Bookmark fill="currentColor" size={17} />
-                  </IconButton>
-                )}
-                {m.voice && (
-                  <div className="search-media">
-                    <VoicePlayer message={m} client={client} />
-                  </div>
-                )}
-              </div>
-            ),
-          )}
+        <div className="found">
+          {items.map((m) => (
+            <div key={m.id} className={m.voice || m.document ? 'found-row with-voice' : 'found-row'}>
+              <button onClick={() => jump(m)}>
+                <Avatar user={m.user} size={34} />
+                <span>
+                  <b>{m.user.name}</b>
+                  <small>
+                    {day(m.createdAt)} {time(m.createdAt)}
+                  </small>
+                  <span>{excerpt(m) || (m.voice ? '语音' : '')}</span>
+                </span>
+              </button>
+              <IconButton label="取消收藏" onClick={() => chat.bookmark(m)}>
+                <Bookmark fill="currentColor" size={17} />
+              </IconButton>
+              {m.voice && (
+                <div className="search-media">
+                  <VoicePlayer message={m} client={client} />
+                </div>
+              )}
+              {m.document && (
+                <div className="search-media">
+                  <FileCard message={m} client={client} />
+                </div>
+              )}
+            </div>
+          ))}
         </div>
-        {!items.length && !busy && !error && !more && (
-          <Empty
-            icon={photos ? <Images /> : <Bookmark />}
-            title={q ? '没有找到相关消息' : photos ? '还没有图片' : '还没有收藏'}
-          />
+        {!items.length && !busy && !error && (
+          <Empty icon={<Bookmark />} title={q ? '没有找到相关消息' : '还没有收藏'} />
         )}
-        {busy ? (
+        {busy && (
           <div className="loading">
             <Spinner />
           </div>
-        ) : (
-          more && (
-            <button className="text-btn" onClick={() => older(result.at(-1)?.id)}>
-              加载更多
-            </button>
-          )
         )}
       </div>
     </Dialog>
@@ -374,6 +438,42 @@ function HistoryPanel({
 }
 export function Lightbox({ chat, message, close }: { chat: Rooms; message: Message; close: () => void }) {
   const saved = chat.saved.includes(message.id)
+  const [images, setImages] = useState<Message[]>([])
+  const [current, select] = useState(message)
+  useEffect(() => {
+    let live = true
+    if (chat.client.imV5 && message.roomId === chat.active?.id)
+      void chat.client
+        .history(message.roomId, { around: message.id, limit: 64 })
+        .then((page) => {
+          if (live) setImages(page.messages.filter((m) => m.image && !m.recalled))
+        })
+        .catch(() => {})
+    return () => {
+      live = false
+    }
+  }, [chat.client, message.id, message.roomId, chat.active?.id])
+  useEffect(() => {
+    if (chat.recalled.has(current.id)) close()
+  }, [chat.recalled, current.id, close])
+  if (chat.client.imV5 && message.roomId === chat.active?.id) {
+    const list = images.filter((m) => !chat.recalled.has(m.id))
+    const i = list.findIndex((m) => m.id === current.id)
+    return (
+      <ResourcesViewer
+        key={current.id}
+        chat={chat}
+        message={current}
+        close={close}
+        previous={i > 0 ? () => select(list[i - 1]) : undefined}
+        next={i >= 0 && i + 1 < list.length ? () => select(list[i + 1]) : undefined}
+        jump={(m) => {
+          close()
+          window.dispatchEvent(new CustomEvent('ducky-locate', { detail: m.id }))
+        }}
+      />
+    )
+  }
   return (
     <Dialog
       title={

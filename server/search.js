@@ -37,9 +37,11 @@ function list(value = [], max, valid) {
   return value
 }
 
-export function search(store, uid, body) {
+export function search(store, uid, body, roomId = store.plazaId) {
   check(body && typeof body === 'object')
-  const { db, plazaId, messageSelect, visibleMessages, page } = store
+  const { db, messageSelect, visibleMessages, page } = store
+  const { floor } = store.requireMember(roomId, uid)
+  check(Number.isSafeInteger(floor) && floor >= 0)
   const { q = '', order = 'newest', before, limit = 30 } = body
   check(
     typeof q === 'string' &&
@@ -50,8 +52,8 @@ export function search(store, uid, body) {
   check(positive(limit) && limit <= 80 && (before === undefined || positive(before)))
   const terms = [...new Set(q.trim().split(/\s+/u).filter(Boolean))]
   check(terms.length <= 12, '请减少关键词数量')
-  const clauses = ['m.room_id=?', 'u.deleted=0', 'm.recalled=0', '1=1' + visibleMessages]
-  const args = [plazaId, uid]
+  const clauses = ['m.room_id=?', 'm.id>?', 'u.deleted=0', 'm.recalled=0', '1=1' + visibleMessages]
+  const args = [roomId, floor, uid]
   const ranges = list(
     body.ranges,
     32,
@@ -65,17 +67,23 @@ export function search(store, uid, body) {
     clauses.push('m.user_id IN (SELECT value FROM json_each(?))')
     args.push(JSON.stringify(body.senders))
   }
+  const extensions = list(body.extensions, 32, v => typeof v === 'string' && /^[a-z0-9]{1,20}$/i.test(v))
+  if (extensions.length) {
+    clauses.push("f.kind='file' AND f.extension IN (SELECT value FROM json_each(?))")
+    args.push(JSON.stringify(extensions.map(v => v.toLowerCase())))
+  }
   if (body.saved !== undefined) {
     clauses.push('m.id IN (SELECT value FROM json_each(?))')
     args.push(JSON.stringify(list(body.saved, 5000, positive)))
   }
   const hasMention = 'EXISTS(SELECT 1 FROM mentions t WHERE t.message_id=m.id)'
   const quote =
-    'r.id IS NOT NULL AND a.deleted=0 AND r.user_id NOT IN (SELECT blocked_id FROM user_blocks WHERE user_id=?)'
+    `r.id>${floor} AND a.deleted=0 AND r.user_id NOT IN (SELECT blocked_id FROM user_blocks WHERE user_id=?)`
   const filters = {
     types: {
       text: "m.text<>''",
-      image: 'm.bytes IS NOT NULL',
+      image: 'm.bytes IS NOT NULL AND ms.asset_id IS NULL',
+      file: "f.kind='file'",
       voice: 'v.message_id IS NOT NULL',
       link: "(instr(lower(m.text),'https://') OR instr(lower(m.text),'http://') OR instr(lower(m.text),'www.'))",
       reply: quote,
@@ -84,7 +92,7 @@ export function search(store, uid, body) {
     relations: {
       mentionsMe: 'EXISTS(SELECT 1 FROM mentions t WHERE t.message_id=m.id AND t.user_id=?)',
       iMentioned: 'm.user_id=? AND ' + hasMention,
-      repliesToMe: 'r.user_id=?',
+      repliesToMe: `r.id>${floor} AND r.user_id=?`,
       iReplied: 'm.user_id=? AND ' + quote,
     },
   }
@@ -103,12 +111,12 @@ export function search(store, uid, body) {
     )
   }
   if (terms.length && indexed.has(db) && terms.every((t) => Array.from(t).length >= 3)) {
-    clauses.push('m.id IN (SELECT rowid FROM chat_fts WHERE chat_fts MATCH ?)')
+    clauses.push(`m.id IN (SELECT rowid FROM chat_fts WHERE chat_fts MATCH ? UNION ALL SELECT message_id FROM attachments WHERE kind='file')`)
     args.push(terms.map((t) => '"' + t.replaceAll('"', '""') + '"').join(' OR '))
   }
   // One score per distinct matched word, with bonuses for exact/prefix hits.
   const score = terms.length
-    ? terms.map(() => 'CASE instr(lower(m.text),lower(?)) WHEN 0 THEN 0 WHEN 1 THEN 3 ELSE 1 END').join('+')
+    ? terms.map(() => `CASE instr(lower(CASE WHEN f.kind='file' THEN m.text||char(10)||f.name ELSE m.text END),lower(?)) WHEN 0 THEN 0 WHEN 1 THEN 3 ELSE 1 END`).join('+')
     : '1'
   const asc = order === 'oldest'
   const ranked = order === 'relevance' && terms.length
@@ -144,7 +152,7 @@ export function search(store, uid, body) {
         ' LIMIT ?',
     )
     .all(...params, limit + 1)
-  const result = page(rows.slice(0, limit), uid, rows.length > limit)
+  const result = page(rows.slice(0, limit), uid, rows.length > limit, floor)
   if (ranked && result.more) result.nextScore = rows[limit - 1].points
   return result
 }

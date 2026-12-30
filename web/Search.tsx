@@ -44,7 +44,7 @@ const initial: Criteria = {
   saved: false,
   order: 'newest',
 }
-const remembered = new WeakMap<Rooms['client'], Remembered>()
+const remembered = new WeakMap<Rooms['client'], Map<string, Remembered>>()
 const memberPageSize = 40
 
 function flip<T>(values: T[], value: T) {
@@ -552,10 +552,11 @@ function FilterEditor({
 export function SearchPanel({ chat, close, jump, showPhoto }: SearchProps) {
   const { client, active, revision, profiles } = chat
   const advanced = client.imV2 === true
-  const savedSearch = useRef(remembered.get(client))
+  const scope = [active?.id, active?.floor, revision, chat.localCutoff].join(':')
+  const savedSearch = useRef(remembered.get(client)?.get(scope))
   const [criteria, change] = useState(() => savedSearch.current?.criteria ?? initial)
   const [editing, edit] = useState(() => savedSearch.current?.editing ?? false)
-  const recentKey = client.key + 'recent-searches'
+  const recentKey = client.key + 'recent-searches:' + active?.id
   const [recents, setRecents] = useState(() => cache.get<string[]>(recentKey, []))
   const viewport = useRef<HTMLDivElement>(null)
   const input = useRef<HTMLInputElement>(null)
@@ -611,7 +612,12 @@ export function SearchPanel({ chat, close, jump, showPhoto }: SearchProps) {
   useLayoutEffect(() => {
     savedSearch.current = { criteria, results: listing.results, top: top.current, editing }
     return () => {
-      if (savedSearch.current) remembered.set(client, { ...savedSearch.current, top: top.current })
+      if (savedSearch.current) {
+        const map = remembered.get(client) ?? new Map<string, Remembered>()
+        map.set(scope, { ...savedSearch.current, top: top.current })
+        if (map.size > 5) map.delete(map.keys().next().value!)
+        remembered.set(client, map)
+      }
     }
   }, [client, criteria, editing, listing.results])
 
@@ -657,7 +663,7 @@ export function SearchPanel({ chat, close, jump, showPhoto }: SearchProps) {
             inputRef={input}
             auto
             value={criteria.q}
-            placeholder="搜索广场消息"
+            placeholder="搜索当前会话"
             change={(q) => apply({ ...criteria, q })}
           />
           {advanced && (
@@ -759,7 +765,7 @@ export function SearchPanel({ chat, close, jump, showPhoto }: SearchProps) {
               ))}
             </section>
           ) : (
-            <Empty icon={<Search />} title="搜索广场消息">
+            <Empty icon={<Search />} title="搜索当前会话">
               {advanced ? '输入关键词，或使用筛选查找消息。' : '输入关键词查找消息。'}
             </Empty>
           ))

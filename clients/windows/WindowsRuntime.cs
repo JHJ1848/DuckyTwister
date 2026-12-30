@@ -43,6 +43,22 @@ internal static class WindowsRuntime
         var root = AppDomain.CurrentDomain.BaseDirectory;
         var app = Assembly.LoadFrom(Path.Combine(root, "DuckyTwister.exe"));
         var profiles = CheckInstances(app, root);
+        using (var manifest = app.GetManifestResourceStream("public-build.json"))
+        {
+            if (manifest == null) throw new Exception("Missing pinned release metadata");
+            using (var data = new System.IO.StreamReader(manifest))
+                if (data.ReadToEnd() != File.ReadAllText(Path.Combine(root, "site", "build.json")))
+                    throw new Exception("Embedded upgrade source differs from the site");
+        }
+        var publicKey = Path.Combine(root, "site", "update-public.json");
+        using (var pinned = app.GetManifestResourceStream("update-public.json"))
+        {
+            if (File.Exists(publicKey) != (pinned != null)) throw new Exception("Missing update key");
+            if (pinned != null)
+                using (var data = new StreamReader(pinned))
+                    if (data.ReadToEnd() != File.ReadAllText(publicKey))
+                        throw new Exception("Embedded update key differs from the site");
+        }
         foreach (var name in new[] { "tray-light.png", "tray-dark.png" })
         {
             using (var source = app.GetManifestResourceStream(name))

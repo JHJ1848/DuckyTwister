@@ -856,3 +856,100 @@ svg.lucide {
     scroll-behavior: auto !important;
   }
 }
+
+.message.x-post {
+  width: min(100%, 488px);
+  box-sizing: border-box;
+  padding: 16px 18px 6px;
+  border: 1px solid var(--line);
+  background: var(--glass-chip);
+  border-radius: 20px;
+  gap: 12px;
+}
+.message.x-post .content {
+  flex: 1;
+  min-width: 0;
+  max-width: none;
+}
+.x-post .x-byline {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 14px;
+  line-height: 24px;
+}
+.x-byline b {
+  font-size: 16px;
+  font-weight: 700;
+  color: var(--strong);
+}
+.x-byline span,
+.x-post .x-when {
+  color: var(--muted);
+}
+.x-byline a {
+  display: grid;
+  place-items: center;
+  margin-left: auto;
+  width: 34px;
+  height: 34px;
+  margin-top: -5px;
+  margin-right: -6px;
+  border-radius: 50%;
+  color: var(--strong);
+}
+.x-byline a:hover {
+  background: var(--hover);
+}
+.x-post .message-line .payload {
+  width: 100%;
+  max-width: 100%;
+  padding: 0;
+  background: none;
+  box-shadow: none;
+  border: none;
+}
+.x-body {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  font-size: 15px;
+  line-height: 1.55;
+  padding: 4px 0 10px;
+}
+.x-body a {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.x-post .x-when {
+  display: block;
+  font-size: 13px;
+  margin-bottom: 10px;
+}
+.x-actions {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  border-top: 1px solid var(--line);
+  padding-top: 4px;
+}
+.x-actions button {
+  width: 36px;
+  height: 36px;
+}
+@media (max-width: 540px) {
+  .message.x-post {
+    padding: 13px 12px 4px;
+    gap: 9px;
+  }
+  .x-post .x-byline {
+    font-size: 13px;
+  }
+  .x-post .x-when,
+  .x-post .x-actions,
+  .x-post .message-line {
+    margin-left: -47px;
+  }
+  .x-post .message-line {
+    margin-top: 15px;
+  }
+}

@@ -1,4 +1,6 @@
-# Ducky Twister 0.4.0 R4 · Docker 离线部署
+# Ducky Twister 0.6.0 Beta 109 · Docker 离线部署
+
+已有部署可按 [远程升级与回滚](ops/docker-upgrade.md) 使用 GHCR 数字版本、不可变摘要或已加载的离线镜像升级。升级后使用原私有环境文件里记录的镜像和卷名。
 
 包内含 Linux x86-64 镜像、Compose 定义、Nginx 路由模板和迁移工具。目标机使用 Docker Engine 或 Docker Desktop 的 Linux 容器模式及 Compose v2。加载无需从网络下载 Node 或 npm 依赖。首次启动会创建独立的空数据库。
 
@@ -8,10 +10,17 @@
 
 ```sh
 docker image load -i image.tar
-docker image inspect duckytwister-chat:0.4.0 --format "{{.Id}}"
+docker image inspect duckytwister-chat:0.6.0 --format "{{.Id}}"
 ```
 
 输出的 sha256 标识应与 `image-id.txt` 一致。若需带数据搬迁，**启动新容器前**按 [迁移说明](ops/docker-migration.md) 恢复到全新项目名下的卷。已有原生服务用 seed，已有 Docker 服务用 export、check 和 import。恢复时不要使用原项目名覆盖原卷。
+
+镜像归档同时含有可选的 Tibo 与 X 监听器。默认只启动聊天服务。启用方式见 [独立服务说明](docs/tibo.md)。更新目录为同级 updates，聊天容器只读。首次在空目录部署可运行以下命令，已有目录请保留原清单和历史安装包。缺少清单会报告配置异常。
+
+```sh
+mkdir -p updates
+test -e updates/latest.json || cp ops/empty-updates.json updates/latest.json
+```
 
 ## 2. 仅在本机验收空容器
 

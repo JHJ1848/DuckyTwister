@@ -357,7 +357,44 @@ body:has(.shell) > .toast {
   outline-offset: -2px;
 }
 
-.shell :is(.search-box, .field, .governance-confirm) :is(input, select):focus-visible {
+/* SearchField delegates its focus indicator to the rounded container. */
+.search-box > input[type='text'],
+.search-box > input[type='text']:focus {
+  background: transparent;
+  border: 0;
+  outline: 0;
+  box-shadow: none;
+}
+.search-box > .search-end {
+  display: grid;
+  place-items: center;
+  flex: none;
+  min-width: 26px;
+}
+@media (max-width: 759px) {
+  .search-box > .search-end {
+    min-width: 39px;
+  }
+}
+.shell .search-box:focus-within,
+.search-box:focus-within {
+  box-shadow: none;
+  border-color: var(--muted);
+  border-color: color-mix(in srgb, var(--mint) 42%, transparent);
+}
+.search-box[data-tab-focus]:focus-within {
+  outline: 2px solid var(--mint);
+  outline-offset: -2px;
+}
+@media (forced-colors: active) {
+  .search-box:focus-within,
+  .search-box[data-tab-focus]:focus-within {
+    outline: 2px solid Highlight;
+    outline-offset: -2px;
+  }
+}
+
+.shell :is(.field, .governance-confirm) :is(input, select):focus-visible {
   outline: 2px solid var(--mint);
   outline-offset: 2px;
 }

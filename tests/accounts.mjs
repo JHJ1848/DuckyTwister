@@ -34,6 +34,7 @@ async function register(page, email, name, password, remember) {
   const checkbox = page.locator('.auth-remember input')
   if (remember) await checkbox.check()
   else await checkbox.uncheck()
+  await page.locator('[name=consent]').check()
   await button(page, '获取验证码').click()
   await page.locator('[name=code]').waitFor()
   const code = inbox.get(email)
@@ -91,6 +92,13 @@ try {
   member = await browser.newPage({ viewport: { width: 1100, height: 780 }, locale: 'zh-CN' })
   second = await browser.newPage({ viewport: { width: 1100, height: 780 }, locale: 'zh-CN' })
 
+  for (const page of [admin, member, second]) {
+    page.setDefaultTimeout(6500)
+    const guide = page.locator('dialog.guide[open]')
+    await page.addLocatorHandler(guide, async () => {
+      await button(guide, '跳过').click()
+    })
+  }
   const adminEmail = 'admin@example.org'
   const memberEmail = 'member@example.org'
   const adminPassword = randomUUID() + 'Aa7'

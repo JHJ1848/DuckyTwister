@@ -9,6 +9,8 @@ import {
   Dumbbell,
   Heart,
   Hand,
+  GripHorizontal,
+  Undo2,
   Lightbulb,
   PartyPopper,
   PawPrint,
@@ -24,6 +26,7 @@ import {
   Trash2,
   X,
 } from 'lucide-react'
+import { egg, useSortHandle } from './MediaReorder'
 import type { Rooms } from './useRooms'
 import { cache, errorText, type Sticker, type StickerChange, type Incoming } from './model'
 import { BirdArt, birdIds, birdName, StickerThumb } from './Sticker'
@@ -36,13 +39,18 @@ type Section = 'recent' | 'emoji' | 'bird' | 'mine'
 const words = import.meta.glob<Entry[]>(['./emoji/*.json', '!./emoji/birds.json'], { import: 'default' })
 const categories = [Smile, Hand, PawPrint, Apple, Dumbbell, Plane, Lightbulb, Heart, PartyPopper]
 const sections = ['recent', 'emoji', 'bird', 'mine'] as const
-type Props = { chat: Rooms; insert: (emoji: string) => void; send: (item: Sticker | string) => boolean }
+type Props = {
+  initialMine?: boolean
+  chat: Rooms
+  insert: (emoji: string) => void
+  send: (item: Sticker | string) => boolean
+}
 
 function normalize(text: string) {
   return text.normalize('NFKC').trim().toLowerCase()
 }
 
-export function StickerPanel({ chat, insert, send }: Props) {
+export function StickerPanel({ chat, insert, send, initialMine }: Props) {
   const { client, notice, listeners } = chat
   const locale = useLocale()
   const hidden = useBackground()
@@ -51,7 +59,10 @@ export function StickerPanel({ chat, insert, send }: Props) {
     const entries = cache.get<unknown>(key, [])
     return Array.isArray(entries) ? entries.filter((x) => typeof x === 'string').slice(0, 36) : []
   })
+  // Freeze the visible MRU grid. Commit ordering on the next open.
+  const latest = useRef(recent)
   const [section, setSection] = useState<Section>(() => {
+    if (initialMine) return 'mine'
     const choice = cache.get<Section>(client.key + 'emojiTab', 'emoji')
     return sections.includes(choice) ? choice : 'emoji'
   })
@@ -66,7 +77,12 @@ export function StickerPanel({ chat, insert, send }: Props) {
   const [managing, manage] = useState(false)
   const [editing, edit] = useState<Sticker>()
   const [removing, remove] = useState(false)
-  const [dragging, drag] = useState<number>()
+  const [orderUndo, setOrderUndo] = useState<{ before: number[]; after: number[] }>()
+  useEffect(() => {
+    if (!orderUndo) return
+    const timer = setTimeout(() => setOrderUndo(undefined), 5000)
+    return () => clearTimeout(timer)
+  }, [orderUndo])
   const [reload, retry] = useState(0)
   const [dragOver, highlight] = useState(false)
   const [pending, loading] = useState(false)
@@ -148,6 +164,7 @@ export function StickerPanel({ chat, insert, send }: Props) {
     grid.current?.scrollTo({ top: 0 })
   }, [section, category, query, editing])
   function switchTo(tab: Section) {
+    if (tab === 'recent' && section !== tab) updateRecent(latest.current)
     setSection(tab)
     cache.set(client.key + 'emojiTab', tab)
     search('')
@@ -158,11 +175,10 @@ export function StickerPanel({ chat, insert, send }: Props) {
     fail('')
   }
   function remember(token: string) {
-    const entries = [token, ...recent.filter((x) => x !== token)].slice(0, 36)
-    updateRecent(entries)
-    cache.set(key, entries)
+    latest.current = [token, ...latest.current.filter((x) => x !== token)].slice(0, 36)
+    cache.set(key, latest.current)
   }
-  async function upload(files: File[]) {
+  async function upload(files: File[], dropped = false) {
     if (!canUse) return notice('当前服务暂不支持贴纸')
     if (uploading.current || busy) return
     switchTo('mine')
@@ -183,6 +199,7 @@ export function StickerPanel({ chat, insert, send }: Props) {
           ),
         )
       }
+      if (dropped && duplicates < files.length) egg('feather')
       notice(duplicates === files.length ? '已在我的表情中' : '已添加到我的表情')
     } catch (e) {
       fail(errorText(e))
@@ -203,17 +220,45 @@ export function StickerPanel({ chat, insert, send }: Props) {
     document.addEventListener('paste', paste, true)
     return () => document.removeEventListener('paste', paste, true)
   })
-  async function save(changes: StickerChange) {
+  async function collect(id: number) {
+    if (!Number.isSafeInteger(id) || id <= 0 || busy || !canUse || !chat.active) return
+    working(true)
+    try {
+      const page = await client.history(chat.active.id, { ids: String(id) })
+      const item = page.messages.find((x) => x.id === id && x.roomId === chat.active?.id)
+      if (!item?.image || item.recalled) return notice('只能添加仍可查看的图片')
+      const { duplicate } = await client.addSticker(id)
+      if (!duplicate) egg('feather')
+      notice(duplicate ? '已在我的表情中' : '已添加到我的表情')
+      switchTo('mine')
+      retry((v) => v + 1)
+    } catch (e) {
+      fail(errorText(e))
+    } finally {
+      working(false)
+    }
+  }
+  async function save(changes: StickerChange, undoing = false) {
     if (busy) return
     working(true)
     fail('')
     try {
+      const before = library.map((row) => row.id)
+      const expected = undoing ? orderUndo?.after : before
+      if (changes.order) {
+        if (!expected || before.join() !== expected.join()) throw new Error('表情顺序已变化，请刷新后重试')
+        if (client.imV5) changes.expectedOrder = expected
+        else if ((await client.stickers()).map((row) => row.id).join() !== expected.join())
+          throw new Error('表情顺序已变化，请刷新后重试')
+      }
       const rows = await client.editStickers(changes)
+      setOrderUndo(changes.order && !undoing ? { before, after: rows.map((row) => row.id) } : undefined)
       ++sequence.current
       loading(false)
       store(rows)
       if (changes.remove) {
-        const entries = recent.filter((x) => !changes.remove!.some((id) => x === 's:' + id))
+        const entries = latest.current.filter((x) => !changes.remove!.some((id) => x === 's:' + id))
+        latest.current = entries
         cache.set(key, entries)
         updateRecent(entries)
       }
@@ -221,6 +266,10 @@ export function StickerPanel({ chat, insert, send }: Props) {
       remove(false)
       select([])
     } catch (e) {
+      if (changes.order) {
+        setOrderUndo(undefined)
+        retry((v) => v + 1)
+      }
       fail(errorText(e))
     } finally {
       working(false)
@@ -246,6 +295,16 @@ export function StickerPanel({ chat, insert, send }: Props) {
   )
   const personal = library.filter(
     (item) => !q || normalize(item.name + ' ' + item.keywords.join(' ')).includes(q),
+  )
+  const sortable = section === 'mine' && managing && !q && !busy && !editing && !removing
+  const dragHandle = useSortHandle(
+    sortable ? library.map((row) => row.id + ':' + Number(row.pinned)).join() : '',
+    true,
+    (from, to) => {
+      if (sortable && typeof to === 'number' && library[from] && library[to])
+        reorder(library[from].id, library[to].id)
+    },
+    (from, to) => !!library[from] && !!library[to] && library[from].pinned === library[to].pinned,
   )
   const one = selected.length === 1 ? library.find((row) => row.id === selected[0]) : undefined
   const pos = one ? library.indexOf(one) : -1
@@ -287,43 +346,47 @@ export function StickerPanel({ chat, insert, send }: Props) {
   }
   function custom(item: Sticker) {
     const active = selected.includes(item.id)
+    const index = library.indexOf(item)
     return (
-      <button
-        type="button"
-        className="sticker-choice"
-        key={item.id}
-        title={item.name}
-        aria-label={item.name}
-        aria-pressed={managing ? active : undefined}
-        draggable={managing && !busy && !q}
-        onDragStart={(e) => {
-          e.dataTransfer.setData('text/plain', String(item.id))
-          drag(item.id)
-        }}
-        onDragEnd={() => drag(undefined)}
-        onDragOver={(e) => {
-          if (dragging) e.preventDefault()
-        }}
-        onDrop={(e) => {
-          if (dragging) {
-            e.preventDefault()
-            e.stopPropagation()
-            reorder(dragging, item.id)
-            drag(undefined)
-          }
-        }}
-        onClick={() => {
-          if (managing) {
-            select(active ? selected.filter((id) => id !== item.id) : [...selected, item.id])
-            remove(false)
-          } else if (send(item)) remember('s:' + item.id)
-        }}
-      >
-        <StickerThumb client={client} id={item.id} />
-        <span>{item.name}</span>
-        {item.pinned && <Pin className="sticker-pin" size={13} />}
-        {active && <Check className="sticker-check" size={16} />}
-      </button>
+      <div key={item.id} className="sticker-cell" data-sort-item={index}>
+        <button
+          type="button"
+          className="sticker-choice"
+          title={item.name}
+          aria-label={item.name}
+          aria-pressed={managing ? active : undefined}
+          onClick={() => {
+            if (managing) {
+              select(active ? selected.filter((id) => id !== item.id) : [...selected, item.id])
+              remove(false)
+            } else if (send(item)) remember('s:' + item.id)
+          }}
+        >
+          <StickerThumb client={client} id={item.id} />
+          <span>{item.name}</span>
+          {item.pinned && <Pin className="sticker-pin" size={13} />}
+          {active && <Check className="sticker-check" size={16} />}
+        </button>
+        {sortable && (
+          <button
+            type="button"
+            aria-label={'拖动排序' + ' ' + item.name}
+            title="拖动或按左右方向键排序"
+            className="sort-handle"
+            aria-keyshortcuts="ArrowLeft ArrowRight"
+            onClick={() => select([item.id])}
+            onPointerDown={(e) => dragHandle(e, index)}
+            onKeyDown={(e) => {
+              if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') return
+              e.preventDefault()
+              const next = library[index + (e.key === 'ArrowLeft' ? -1 : 1)]
+              if (next) reorder(item.id, next.id)
+            }}
+          >
+            <GripHorizontal size={16} />
+          </button>
+        )}
+      </div>
     )
   }
   function entries() {
@@ -353,9 +416,13 @@ export function StickerPanel({ chat, insert, send }: Props) {
     <div
       className={'sticker-panel' + (dragOver ? ' over' : '')}
       role="group"
+      data-sort-root
       aria-label="选择表情"
       onDragOver={(e) => {
-        if (e.dataTransfer.types.includes('Files')) {
+        if (
+          e.dataTransfer.types.includes('Files') ||
+          e.dataTransfer.types.includes('application/x-ducky-message')
+        ) {
           e.preventDefault()
           e.stopPropagation()
           highlight(true)
@@ -366,10 +433,14 @@ export function StickerPanel({ chat, insert, send }: Props) {
       }}
       onDrop={(e) => {
         e.preventDefault()
+        e.stopPropagation()
         highlight(false)
-        if (e.dataTransfer.files.length) void upload(Array.from(e.dataTransfer.files))
+        if (e.dataTransfer.types.includes('application/x-ducky-message')) {
+          void collect(Number(e.dataTransfer.getData('application/x-ducky-message')))
+        } else if (e.dataTransfer.files.length) void upload(Array.from(e.dataTransfer.files), true)
       }}
     >
+      {dragOver && <div className="sticker-transfer">松开添加到我的表情</div>}
       <div className="sticker-tabs">
         {tabs.map(({ id, icon: Icon, name }) => (
           <button
@@ -495,6 +566,7 @@ export function StickerPanel({ chat, insert, send }: Props) {
           {unavailable && <small>当前服务暂不支持贴纸</small>}
           <div
             ref={grid}
+            data-sort-list
             className={'sticker-grid ' + section}
             onScroll={(e) => {
               const el = e.currentTarget
@@ -517,6 +589,17 @@ export function StickerPanel({ chat, insert, send }: Props) {
               </div>
             )}
           </div>
+          {orderUndo && section === 'mine' && (
+            <button
+              className="sticker-undo"
+              type="button"
+              disabled={busy}
+              onClick={() => void save({ order: orderUndo.before }, true)}
+            >
+              <Undo2 size={15} />
+              撤销排序
+            </button>
+          )}
           {managing && (
             <div className="sticker-manage">
               {removing ? (

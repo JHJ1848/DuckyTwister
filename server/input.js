@@ -97,10 +97,12 @@ export function validateClientId(clientId) {
   return clientId
 }
 
-export async function multipart(req) {
+const attachmentLimit = 16 * 1024 * 1024
+
+export async function multipart(req, max = fileLimit) {
   const type = req.headers['content-type']
   check(/^multipart\/form-data\s*;/i.test(type), '需要使用表单发送消息', 415, 'CONTENT_TYPE')
-  const bytes = await read(req, fileLimit + 16 * 1024)
+  const bytes = await read(req, max + 16 * 1024)
   let form
   try {
     form = await new Response(bytes, { headers: { 'Content-Type': type } }).formData()
@@ -118,24 +120,40 @@ function stickerFields(stickerId, officialSticker) {
 }
 
 export async function messageBody(req) {
-  const form = await multipart(req)
+  const form = await multipart(req, attachmentLimit)
   const clientId = form.get('clientId')
   validateClientId(clientId)
   const image = form.get('image')
   check(!image || image instanceof File, '图片格式无效')
-  check(!image || image.size <= fileLimit, '图片不能超过 4 MiB', 413, 'TOO_LARGE')
+  const original = form.get('original') === '1'
+  check(!original || image instanceof File, '请选择原图')
+  check(!image || image.size <= (original ? attachmentLimit : fileLimit),
+    original ? '原图不能超过 16 MiB' : '图片不能超过 4 MiB', 413, 'TOO_LARGE')
+  const file = form.get('file')
+  check(file === null || (file instanceof File && file.size > 0 && !image && !form.has('voice')), '请单独发送非空文件')
+  check(!file || file.size <= attachmentLimit, '文件不能超过 16 MiB', 413, 'TOO_LARGE')
   const voice = form.get('voice')
   check(voice === null || (voice instanceof File && !image), '请单独发送语音文件')
   check(!voice || voice.size <= MAX_VOICE_BYTES, '语音不能超过 2 MiB', 413, 'TOO_LARGE')
   const sticker = stickerFields(form.get('stickerId'), form.get('officialSticker'))
-  check(!sticker || (!image && !voice), '表情不能与图片或语音一同发送')
-  const text = messageText(form.get('text') ?? '', image || voice || sticker)
+  check(!sticker || (!image && !voice && !file), '表情不能与图片或语音一同发送')
+  const text = messageText(form.get('text') ?? '', image || voice || file || sticker)
   let mentions
   if (form.has('mentions')) {
     try { mentions = JSON.parse(form.get('mentions')) } catch { check(false, '提及列表无效') }
   }
   const replyTo = form.get('replyTo')
-  return { clientId, text, image, voice, ...sticker, mentions: mentionRanges(text, mentions), replyTo: replyTo ? numberId(replyTo) : null }
+  return { clientId, text, image, voice, file, original, ...sticker, mentions: mentionRanges(text, mentions), replyTo: replyTo ? numberId(replyTo) : null }
+}
+
+export async function parseDocument(file) {
+  const name = file.name.normalize('NFC').replace(/[\p{Cc}\p{Cs}\p{Bidi_Control}<>:"/\\|?*]/gu, '_')
+    .trim().replace(/[ .]+$/, '')
+  check(name && Buffer.byteLength(name) <= 240 && !/^(?:con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\.|$)/i.test(name),
+    '请使用较短的有效文件名')
+  const extension = /\.([a-z0-9]{1,20})$/i.exec(name)?.[1].toLowerCase() ?? ''
+  const mime = /^[a-z0-9.+_-]{1,40}\/[a-z0-9.+_-]{1,80}$/i.test(file.type) ? file.type : 'application/octet-stream'
+  return { kind: 'file', name, extension, mime, data: Buffer.from(await file.arrayBuffer()) }
 }
 
 export async function parseVoice(file) {
@@ -163,7 +181,7 @@ function mentionRanges(text, items = []) {
 export function textPost(frame) {
   const { clientId, text, replyTo } = frame
   validateClientId(clientId)
-  check(!('image' in frame) && !('voice' in frame) && (replyTo === undefined || typeof replyTo === 'number'))
+  check(!('image' in frame) && !('file' in frame) && !('voice' in frame) && (replyTo === undefined || typeof replyTo === 'number'))
   const sticker = stickerFields(frame.stickerId, frame.officialSticker)
   const normalized = messageText(text ?? '', sticker)
   return {
@@ -193,12 +211,27 @@ function staticFormat(buf) {
   }
 }
 
-export async function convertImage(file) {
+// Only the existing preview is used, including for legacy images. Decode one
+// frame even if an older animated sticker has a multi-frame preview.
+export async function microPreview(thumb) {
+  try {
+    const source = sharp(thumb, { page: 0, pages: 1, limitInputPixels: 1_000_000, failOn: 'warning' })
+    const info = await source.metadata()
+    if (info.format === 'webp' && (info.pages ?? 1) === 1 && !info.delay &&
+        Math.max(info.width, info.height) <= 64 && thumb.length <= 4096) return null
+    return await source.resize(64, 64, { fit: 'inside', withoutEnlargement: true })
+      .webp({ quality: 72, effort: 3 }).timeout({ seconds: 2 }).toBuffer()
+  } catch {
+    throw new HttpError(422, 'IMAGE_INVALID', '无法生成图片预览')
+  }
+}
+
+export async function convertImage(file, original = false) {
   const bytes = Buffer.from(await file.arrayBuffer())
   const format = staticFormat(bytes)
   check(format, '请选择静态 JPEG、PNG 或 WebP 图片', 415, 'IMAGE_FORMAT')
   try {
-    const source = sharp(bytes, { limitInputPixels: 20_000_000, failOn: 'warning' })
+    const source = sharp(bytes, { limitInputPixels: original ? 48_000_000 : 20_000_000, failOn: 'warning' })
     const info = await source.metadata()
     check(info.format === format && (info.pages ?? 1) === 1 && !info.delay,
       '不支持动态或多页图片', 415, 'IMAGE_FORMAT')
@@ -207,10 +240,12 @@ export async function convertImage(file) {
       .webp({ quality: 78 }).timeout({ seconds: 10 }).toBuffer({ resolveWithObject: true })
     const thumb = await sharp(full).resize(360, 360, { fit: 'inside', withoutEnlargement: true })
       .webp({ quality: 65 }).toBuffer()
-    return { full, thumb, width: size.width, height: size.height, bytes: full.length }
+    const result = { full, thumb, micro: await microPreview(thumb), width: size.width, height: size.height, bytes: full.length }
+    if (original) result.original = { kind: 'original', name: 'photo.' + format, extension: format, mime: 'image/' + format, data: bytes }
+    return result
   } catch (error) {
     if (error instanceof HttpError) throw error
-    throw new HttpError(422, 'IMAGE_INVALID', '无法读取图片，请确认文件完整且不超过 2000 万像素')
+    throw new HttpError(422, 'IMAGE_INVALID', original ? '请确认原图完整且不超过 4800 万像素' : '无法读取图片，请确认文件完整且不超过 2000 万像素')
   }
 }
 

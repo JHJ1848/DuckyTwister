@@ -12,3 +12,6 @@
 !server/mail-template.json
 !ops
 !ops/recovery.mjs
+!server/tibo.png
+!server/social.sql
+!server/lifecycle.sql

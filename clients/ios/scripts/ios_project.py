@@ -22,10 +22,10 @@ import plistlib
 
 
 PROJECT_DIR = Path(__file__).resolve().parents[1]
-EXPECTED_IOS_VERSION = "0.4.0"
-EXPECTED_BUILD_NUMBER = "5"
-PROJECT_ZIP_ROOT = "Ducky Twister-iOS-0.4.0"
-ZIP_NAME = "Ducky Twister-iOS-0.4.0-project.zip"
+EXPECTED_IOS_VERSION = "0.6.0"
+EXPECTED_BUILD_NUMBER = "109"
+PROJECT_ZIP_ROOT = "Ducky Twister-iOS-0.6.0"
+ZIP_NAME = "Ducky Twister-iOS-0.6.0-project.zip"
 EXPECTED_TARGET_ID = "A50000000000000000000001"
 
 
@@ -286,7 +286,8 @@ def validate_build_metadata(web_dir: Path) -> dict[str, str]:
     version = metadata.get("version")
     channel = metadata.get("channel")
     origin = metadata.get("origin")
-    if version != EXPECTED_IOS_VERSION:
+    if (version != EXPECTED_IOS_VERSION or metadata.get("build") != int(EXPECTED_BUILD_NUMBER)
+            or metadata.get("track") not in {"beta", "stable", "dev"}):
         raise ProjectError("Web/build.json 版本与 iOS 工程版本不一致。")
     if not isinstance(channel, str) or channel not in {"candidate", "release", "preview"}:
         raise ProjectError("Web/build.json channel 必须是 candidate、release 或 preview。")
@@ -555,7 +556,7 @@ def validate_project(project: Path) -> list[str]:
         raise ProjectError("Info.plist 的 bundle ID 或版本号不匹配。")
     if info.get("CFBundleExecutable") != "$(EXECUTABLE_NAME)":
         raise ProjectError("Info.plist 应提供由 Xcode 展开的 CFBundleExecutable。")
-    for key in ("NSPhotoLibraryUsageDescription", "NSCameraUsageDescription"):
+    for key in ("NSPhotoLibraryUsageDescription", "NSCameraUsageDescription", "NSMicrophoneUsageDescription"):
         if not info.get(key):
             raise ProjectError(f"Info.plist 缺少系统图库权限说明：{key}")
 
@@ -597,6 +598,9 @@ def validate_project(project: Path) -> list[str]:
         raise ProjectError("iOS WebView 缺少离线构建信息检查或 preview 安全入口提示。")
     if '"Access-Control-Allow-Origin": "*"' not in swift:
         raise ProjectError("静态资源处理器未为 ES module 提供 CORS 响应头。")
+    for feature in ("PHPickerViewController", "UIImagePickerController", "UIDocumentPickerViewController", "duckyPhotos", "duckyFiles"):
+        if feature not in swift:
+            raise ProjectError(f"iOS 工程缺少原生附件入口：{feature}")
     checked_refs = validate_site(project / "Web")
     if not checked_refs:
         raise ProjectError("Web/index.html 未声明任何可校验的本地资源。")

@@ -7,11 +7,11 @@ $oldInstaller = Join-Path $artifacts 'Ducky Twister-0.3.0-windows-x64.exe'
 $oldPortable = Join-Path $artifacts 'Ducky Twister-0.3.0-windows-x64-portable.zip'
 $stage = Join-Path $out 'stage'
 $meta = Join-Path $stage 'site\build.json'
-$candidate = (Test-Path -LiteralPath $meta) -and (Get-Content -LiteralPath $meta -Raw | ConvertFrom-Json).channel -eq 'candidate'
-$name = if ($candidate) { 'Ducky Twister-0.4.0-windows-x64-r4.exe' } else { 'Ducky Twister-0.4.0-windows-x64.exe' }
+$version = Get-Content -LiteralPath $meta -Raw | ConvertFrom-Json
+$name = 'Ducky Twister-0.6.0-windows-x64.exe'
 $installer = Join-Path $(if ($Isolated) { Join-Path $out 'windows' } else { $artifacts }) $name
-if ($candidate -and [Diagnostics.FileVersionInfo]::GetVersionInfo([IO.Path]::GetFullPath($installer)).ProductVersion -ne '0.4.0 Preview R4') {
-    throw '需要 0.4.0 R4 修复版安装程序'
+if ([Diagnostics.FileVersionInfo]::GetVersionInfo([IO.Path]::GetFullPath($installer)).FileVersion -ne "0.6.0.$($version.build)") {
+    throw '需要匹配构建号的 0.6.0 安装程序'
 }
 $check = Join-Path $out ('verify-' + [Guid]::NewGuid().ToString('N'))
 $temp = Join-Path $check 'temp'
@@ -30,6 +30,8 @@ function Invoke-Setup([string]$Path, [string]$Mode, [int]$Expected = 0, [string]
     $arguments = '/S /TEST="' + $Path + '"'
     switch ($Mode) {
         'legacy' { $exe = $oldInstaller }
+        'previous105' { $exe = Join-Path $artifacts 'Ducky Twister-0.5.0-windows-x64.exe' }
+        'previous' { $exe = Join-Path $artifacts 'Ducky Twister-0.4.0-windows-x64-r4.exe' }
         'fresh' { }
         'upgrade' { $arguments = '/S /TESTUPGRADE="' + $Path + '"' }
         'remove' { $exe = Join-Path $Path 'Uninstall.exe'; $arguments = '/S' }
@@ -135,6 +137,25 @@ public sealed class DuckyTestImage : IDisposable {
 
 New-Item -ItemType Directory -Path $temp, $first -Force | Out-Null
 try {
+    foreach ($base in @(
+        @{ Name = '0.5.0'; Mode = 'previous105' },
+        @{ Name = '0.4.0 R4'; Mode = 'previous' }
+    )) {
+        $previousCopy = Join-Path $check ($base.Name + ' upgrade')
+        Invoke-Setup $previousCopy $base.Mode
+        $previousId = Get-Content -LiteralPath (Join-Path $previousCopy '.duckytwister-files') -First 1
+        $draft = Join-Path $previousCopy 'untracked-draft.txt'
+        Set-Content -LiteralPath $draft -Value $sentinel -NoNewline
+        Invoke-Setup $previousCopy upgrade
+        Assert-Payload $stage $previousCopy
+        Assert-Kept $draft
+        if ((Get-Content -LiteralPath (Join-Path $previousCopy '.duckytwister-files') -First 1) -cne $previousId) {
+            throw '升级后安装身份改变'
+        }
+        Invoke-Setup $previousCopy remove
+        Assert-Kept $draft
+        Write-Host "$($base.Name) → 0.6.0 原目录升级、安装身份与未知文件保留通过。"
+    }
     Expand-Archive -LiteralPath $oldPortable -DestinationPath $old
     Invoke-Setup $first legacy
     Assert-Payload $old $first
@@ -216,7 +237,7 @@ try {
     Invoke-Setup $first upgrade
     if ((Get-ChildItem -LiteralPath $first -Force -Filter '.ducky-*') -or
         (Get-ChildItem -LiteralPath $journals -File -Force)) { throw '延迟清理未完成' }
-    if ([Diagnostics.FileVersionInfo]::GetVersionInfo((Join-Path $first 'DuckyTwister.exe')).FileVersion -notlike '0.4.0*') {
+    if ([Diagnostics.FileVersionInfo]::GetVersionInfo((Join-Path $first 'DuckyTwister.exe')).FileVersion -ne "0.6.0.$($version.build)") {
         throw '升级后版本不符'
     }
     Invoke-Setup $other fresh 0 'shortcut'
@@ -308,7 +329,7 @@ try {
     Invoke-Setup $other remove
     if (Test-Path -LiteralPath $other) { throw '空目录未清除' }
     $completed = $true
-    Write-Host "0.3.0 → 0.4.0、在用旧映像保护、已提交安装恢复、延迟清理、篡改备份保护、重复升级、并行实例、缺失资源修复、改动保护、快捷方式失败模拟、空间/占用/回滚、升级和卸载中断恢复、陌生目录和联接点、数据库保留通过。UnicodePath=$UnicodePath InPlace=$InPlace"
+    Write-Host "0.3.0 → 0.6.0、在用旧映像保护、已提交安装恢复、延迟清理、篡改备份保护、重复升级、并行实例、缺失资源修复、改动保护、快捷方式失败模拟、空间/占用/回滚、升级和卸载中断恢复、陌生目录和联接点、数据库保留通过。UnicodePath=$UnicodePath InPlace=$InPlace"
 } finally {
     if ($completed) {
         $entry = Get-Item -LiteralPath $check -Force

@@ -58,6 +58,23 @@ internal sealed partial class DuckyTwisterForm
             string message;
             try { message = e.TryGetWebMessageAsString(); }
             catch (Exception ex) when (ex is ArgumentException or COMException) { return; }
+            if (message != null && message.Length <= 360000 && message.StartsWith(VaultPrefix, StringComparison.Ordinal))
+            {
+                BeginInvoke((Action)(() =>
+                {
+                    if (!IsDisposed && !Disposing && IsAppUrl(core.Source)) ReceiveVault(message.Substring(VaultPrefix.Length));
+                }));
+                return;
+            }
+            if (message != null && message.Length <= 200000 && (message.StartsWith(FilePrefix, StringComparison.Ordinal)
+                || message.StartsWith(UpdatePrefix, StringComparison.Ordinal)))
+            {
+                BeginInvoke((Action)(() =>
+                {
+                    if (!IsDisposed && !Disposing && IsAppUrl(core.Source)) ReceiveTransfer(message);
+                }));
+                return;
+            }
             if (message != null && message.Length <= 65536 && message.StartsWith(TrayPrefix, StringComparison.Ordinal))
             {
                 BeginInvoke((Action)(() =>
@@ -76,6 +93,25 @@ internal sealed partial class DuckyTwisterForm
         };
     }
 
+    private async Task OpenMicrophoneSettings()
+    {
+        try
+        {
+            // Forget a remembered WebView denial. The next recording still requires normal user consent.
+            if (bridge != null && IsAppUrl(bridge.Source))
+                await bridge.Profile.SetPermissionStateAsync(CoreWebView2PermissionKind.Microphone,
+                    "https://" + Host, CoreWebView2PermissionState.Default);
+        }
+        catch (Exception ex) when (ex is COMException or NotImplementedException or InvalidOperationException or ArgumentException) { }
+        if (IsDisposed || !FocusedHere) return;
+        try
+        {
+            System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("ms-settings:privacy-microphone") { UseShellExecute = true });
+        }
+        catch (System.ComponentModel.Win32Exception) { }
+        catch (InvalidOperationException) { }
+    }
+
     private void HandleWindowCommand(string command)
     {
         switch (command)
@@ -88,9 +124,14 @@ internal sealed partial class DuckyTwisterForm
         if (!Visible) return;
         switch (command)
         {
+            case "microphoneSettings" when FocusedHere: _ = OpenMicrophoneSettings(); break;
             case "minimize": WindowState = FormWindowState.Minimized; break;
             case "maximize":
                 WindowState = WindowState == FormWindowState.Maximized ? FormWindowState.Normal : FormWindowState.Maximized;
+                break;
+            case "exitUpgrade":
+                updateCancellation?.Cancel();
+                RequestExit(); // The upgrade page must exit even when the normal close action hides to tray.
                 break;
             case "close": Close(); break;
             case "drag" when !nativeDrag: BeginNativeMove(2); break;

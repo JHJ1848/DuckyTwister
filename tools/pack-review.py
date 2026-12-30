@@ -11,17 +11,18 @@ parser.add_argument('--apps-only', action='store_true', help='Skip the server, X
 args = parser.parse_args()
 root = Path(__file__).resolve().parents[1]
 out = root / 'artifacts'
-version = '0.4.0'
-prefix = f'Ducky Twister-apps-{version}-r4'
+release=json.loads((root/'release.json').read_text(encoding='utf-8'))
+version=release['version']
+prefix = f"Ducky Twister-apps-{version}-{release['track']}-{release['build']}"
 build = json.loads((root / 'dist/build.json').read_text(encoding='utf-8'))
-if build.get('version') != version or build.get('channel') != 'candidate' or not build.get('origin'):
+if build.get('version') != version or any(build.get(k)!=release[k] for k in ('build','track')) or build.get('channel') != 'candidate' or not build.get('origin'):
     raise ValueError('Build candidate clients before preparing the review.')
-installer = f'windows/Ducky Twister-{version}-windows-x64-r4.exe'
+installer = f'windows/Ducky Twister-{version}-windows-x64.exe'
 archives = {
     f'windows/Ducky Twister-{version}-windows-x64-portable.zip': {'site/': root / 'dist'},
     f'android/Ducky Twister-{version}-preview.apk': {'assets/': root / 'dist'},
 }
-apps = sorted([installer, *archives, '开始使用.txt'])
+apps = sorted([installer, *archives, '开始使用.txt','太鸟转转转用户功能手册.html'])
 if not args.apps_only:
     archives[f'ios/Ducky Twister-iOS-{version}-project.zip'] = {f'Ducky Twister-iOS-{version}/Web/': root / 'dist'}
     server = f'Ducky Twister-server-{version}'
@@ -65,20 +66,27 @@ copyfile(root / 'ops/review.txt', out / '开始使用.txt')
 files = apps.copy()
 if not args.apps_only:
     (out / 'review').mkdir(exist_ok=True)
-    reports = ['review/background.md', 'review/latency.md', 'review/benchmark.md', 'review/mail.md', 'review/recovery.md', f'review/release-{version}.md']
+    reports = [f'review/release-{version}.md','review/privacy-storage.md','review/drag-safety-06.md',
+               'review/manual-check-06.md','review/performance-0.6.md','review/migration-0.6.md',
+               'review/部署与迁移手册.md','review/协议与存储说明草案.md','review/太鸟转转转用户功能手册.md']
     for report in reports:
-        copyfile(root / 'docs' / Path(report).name, out / report)
-    screens = ['Ducky Twister-layout.png', 'Desktop-dark.png', 'Desktop-light.png', 'Desktop-empty.png',
-               'Desktop-login.png','Desktop-menu.png','Phone-dark-WebKit.png','Phone-light-WebKit.png',
-               'Phone-login.png','Phone-register.png','Phone-verify.png','Phone-avatars.png','Phone-profile.png',
-               'Phone-empty.png', 'Phone-menu.png', 'Phone-settings.png', 'Desktop-recover.png',
-               'Desktop-account.png', 'Desktop-compact-login.png', 'Desktop-report.png', 'Phone-account.png',
-               'Phone-report.png']
-    screens += ['Desktop-search.png', 'Phone-search.png']
-    screens += ['Languages.png', 'Emoji-panel.png', 'Bird-stickers.png', 'Sticker-library.png']
-    screens += [f'{page}-{lang}.png' for page in ('General', 'Login') for lang in ('zh-CN','zh-TW','en','ja','ko')]
-    optional = [f'server/Ducky Twister-Docker-{version}-linux-amd64.zip', 'brand/Ducky-Twister-B.zip','review/mobile-push.md']
-    files = sorted([*(name for name in optional if (out/name).is_file()), installer, *archives.keys(), '开始使用.txt', *reports, *('review/' + item for item in screens)])
+        original = (root / 'docs' / Path(report).name).read_text(encoding='utf8')
+        linked = original.replace('../artifacts/review/', './').replace('](tibo.md)', '](../../docs/tibo.md)')
+        for folder in ('ops', 'server', 'docs'):
+            linked = linked.replace(f'](../{folder}/', f'](../../{folder}/')
+        (out/report).write_text(linked, encoding='utf8')
+    screens = ['performance-06/upload-concurrent.json', 'guide06/01-desktop.png','guide06/02-mobile.png','guide06/03-manual.png','guide06/04-upgraded.png',
+               'guide06/walkthrough.webm','drag-06/T03-drag.webm','drag-06/draft.png','manual-06/T17-phone.webm',
+               'manual-06/T17-desktop.webm','emoji-stability-06/clicks.json','emoji-stability-06/360x740.webm',
+               'voice/T06-T07.md','voice/06-direct-checks.json','voice/06-limit-checks.json','voice/06-denied.png',
+               'social-06/06-group.png','social-06/07-confirm-share.png','social-06/09-admin.png','social-06/Desktop-social.webm',
+               'social-06/Phone-social.webm','drag-safety-06/T04.webm','drag-safety-06/T04-mid-drag.webm',
+               'performance-06/final-mobile-typing-names.png']
+    screens += ['manual-06/'+item for item in ('01-add.png','02-incoming.png','03-friends.png','04-desktop-chat.png',
+              '05-mobile-chat.png','06-denied.png','07-recovered.png','08-playback.png','09-clear-confirm.png','10-cleared.png','11-history-search.png')]
+    files = sorted([*apps, *archives.keys(), *reports, *('review/' + item for item in screens),
+                    f'server/Ducky Twister-Docker-{version}-linux-amd64.zip'])
+    files = sorted(set(files))
 for filename in files:
     path = out / filename
     if not path.is_file() or path.is_symlink() or not path.resolve().is_relative_to(out) or not path.stat().st_size:
@@ -96,7 +104,7 @@ def manifest(files):
 bundle = prefix + '.zip'
 with ZipFile(out / bundle, 'w', ZIP_DEFLATED, compresslevel=9) as z:
     for name in apps:
-        compression = ZIP_DEFLATED if name.endswith(('.txt', '.md')) else ZIP_STORED
+        compression = ZIP_DEFLATED if name.endswith(('.txt', '.md','.html')) else ZIP_STORED
         z.write(out / name, prefix + '/' + name, compress_type=compression)
     z.writestr(prefix + '/SHA256SUMS.txt', manifest(apps).encode())
 with ZipFile(out / bundle) as z:
@@ -107,5 +115,5 @@ with ZipFile(out / bundle) as z:
             raise ValueError(f'Bad bundled item {name}')
 (out / (bundle + '.sha256')).write_text(manifest([bundle]), encoding='utf-8', newline='\n')
 if not args.apps_only:
-    (out / 'SHA256SUMS.txt').write_text(manifest(sorted([*files, bundle])), encoding='utf-8', newline='\n')
+    (out / (prefix+'-SHA256SUMS.txt')).write_text(manifest(sorted([*files, bundle])), encoding='utf-8', newline='\n')
 print('Complete', out / bundle, (out / bundle).stat().st_size, 'bytes', digest(bundle))

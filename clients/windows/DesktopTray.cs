@@ -267,6 +267,8 @@ internal sealed partial class DuckyTwisterForm
         if (disposing && !IsDisposed)
         {
             quitting = true;
+            updateCancellation?.Cancel();
+            AbortSave();
             closeTimer.Dispose();
             notificationTimer.Dispose();
             if (IsHandleCreated && bossKey) UnregisterHotKey(Handle, HotkeyId);

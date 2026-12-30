@@ -90,6 +90,12 @@ CREATE TABLE IF NOT EXISTS images (
   thumb BLOB NOT NULL,
   full BLOB NOT NULL
 ) STRICT;
+-- No row means legacy media. A NULL payload deliberately reuses a tiny static thumb.
+-- Keep the preview in its own b-tree so a grid never materializes a full image.
+CREATE TABLE IF NOT EXISTS image_micro (
+  message_id INTEGER PRIMARY KEY REFERENCES images(message_id) ON DELETE CASCADE,
+  data BLOB
+) STRICT;
 
 -- Voice recordings and mention positions share the message transaction and backup.
 CREATE TABLE IF NOT EXISTS voices (
@@ -125,6 +131,10 @@ CREATE TABLE IF NOT EXISTS sticker_assets (
   thumb BLOB NOT NULL,
   full BLOB NOT NULL
 ) STRICT;
+CREATE TABLE IF NOT EXISTS sticker_micro (
+  asset_id INTEGER PRIMARY KEY REFERENCES sticker_assets(id) ON DELETE CASCADE,
+  data BLOB
+) STRICT;
 CREATE TABLE IF NOT EXISTS user_stickers (
   user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
   asset_id INTEGER NOT NULL REFERENCES sticker_assets(id),
@@ -153,3 +163,51 @@ WHEN OLD.asset_id IS NOT NULL BEGIN
     AND NOT EXISTS (SELECT 1 FROM user_stickers WHERE asset_id = OLD.asset_id)
     AND NOT EXISTS (SELECT 1 FROM message_stickers WHERE asset_id = OLD.asset_id);
 END;
+
+-- Keep binary payloads out of the timeline query. Each attachment shares the
+-- lifetime and permissions of its message. Downloads are always explicit.
+CREATE TABLE IF NOT EXISTS attachments (
+  message_id INTEGER PRIMARY KEY REFERENCES messages(id) ON DELETE CASCADE,
+  kind TEXT NOT NULL CHECK (kind IN ('file','original')),
+  name TEXT NOT NULL,
+  extension TEXT NOT NULL,
+  mime TEXT NOT NULL,
+  bytes INTEGER NOT NULL CHECK (bytes BETWEEN 1 AND 16777216),
+  data BLOB NOT NULL
+) STRICT;
+CREATE INDEX IF NOT EXISTS attachment_type ON attachments(kind, extension, message_id);
+
+CREATE TABLE IF NOT EXISTS bot_identity (
+  user_id INTEGER PRIMARY KEY REFERENCES users(id),
+  handle TEXT NOT NULL UNIQUE CHECK (handle = 'tibo')
+) STRICT;
+CREATE TRIGGER IF NOT EXISTS reject_bot_session BEFORE INSERT ON sessions
+WHEN EXISTS (SELECT 1 FROM bot_identity WHERE user_id = NEW.user_id) BEGIN
+  SELECT RAISE(ABORT, 'Bot cannot sign in');
+END;
+CREATE TABLE IF NOT EXISTS feedback_events (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  user_id INTEGER NOT NULL REFERENCES users(id),
+  message_id INTEGER UNIQUE REFERENCES messages(id) ON DELETE CASCADE,
+  text TEXT NOT NULL,
+  context TEXT,
+  created_at INTEGER NOT NULL,
+  done INTEGER NOT NULL DEFAULT 0,
+  reply TEXT,
+  screenshot BLOB
+) STRICT;
+CREATE INDEX IF NOT EXISTS feedback_queue ON feedback_events(done,id);
+CREATE INDEX IF NOT EXISTS feedback_owner ON feedback_events(user_id,id);
+CREATE INDEX IF NOT EXISTS feedback_expiry ON feedback_events(created_at);
+CREATE TABLE IF NOT EXISTS feedback_updates (
+  event_id INTEGER NOT NULL REFERENCES feedback_events(id) ON DELETE CASCADE,
+  update_id TEXT NOT NULL,
+  text TEXT NOT NULL,
+  PRIMARY KEY (event_id,update_id)
+) STRICT;
+CREATE TABLE IF NOT EXISTS x_relay_posts (
+  post_id TEXT PRIMARY KEY,
+  created_at TEXT NOT NULL,
+  message_id INTEGER NOT NULL REFERENCES messages(id)
+) STRICT;
+CREATE UNIQUE INDEX IF NOT EXISTS x_relay_message ON x_relay_posts(message_id);

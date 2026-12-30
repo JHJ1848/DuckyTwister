@@ -1,4 +1,5 @@
 import { createServer } from 'node:http'
+import { createHash } from 'node:crypto'
 import { isIP } from 'node:net'
 import { once } from 'node:events'
 import { createReadStream } from 'node:fs'
@@ -10,13 +11,16 @@ import { openStore } from './store.js'
 import { verification } from './verification.js'
 import { createMailer } from './mailer.js'
 import { createAuth } from './auth.js'
+import { createLifecycle } from './lifecycle.js'
 import { createModeration } from './moderation.js'
 import { monitoring } from './metrics.js'
 import { publishedUpdates } from './updates.js'
+import { compatibility } from './compatibility.js'
 import { search } from './search.js'
 import { convertSticker } from './stickers.js'
+import { createBot } from './bot.js'
 import { realtime } from './realtime.js'
-import { HttpError, publicError, check, numberId, jsonBody, multipart, messageBody, textPost, parseVoice, convertImage, concurrency, rateLimiter } from './input.js'
+import { HttpError, publicError, check, numberId, validateClientId, jsonBody, multipart, messageBody, textPost, parseVoice, parseDocument, convertImage, concurrency, rateLimiter } from './input.js'
 
 const profileLimit = 368 * 1024 // 256 KiB JPEG as base64 plus JSON fields
 const nativeOrigins = new Set(['https://localhost', 'https://app.duckytwister.local', 'duckytwister://localhost'])
@@ -62,10 +66,26 @@ async function serveWeb(req, res, root, path, origin) {
   else await pipeline(createReadStream(file), res)
 }
 
-function send(res, value) {
+// Only call after the current session, room membership and resource visibility
+// have been verified. Compare the authorized representation before compression.
+function notModified(res, uid, body) {
+  const digest = createHash('sha256').update(uid + '\0' + res.req.url + '\0').update(body).digest('base64url')
+  const tag = '"' + digest + '"'
+  res.setHeader('ETag', 'W/' + tag)
+  res.setHeader('Access-Control-Expose-Headers', 'ETag')
+  const condition = res.req.headers['if-none-match']
+  if (!condition) return false
+  const matches = condition.trim() === '*' || condition.split(',').some(v => v.trim().replace(/^W\//, '') === tag)
+  if (!matches) return false
+  res.writeHead(304).end()
+  return true
+}
+
+function send(res, value, viewerId) {
   res.setHeader('Content-Type', 'application/json; charset=utf-8')
   const json = JSON.stringify(value)
-  // Only compress public history and online lists.
+  if (viewerId !== undefined && notModified(res, viewerId, json)) return
+  // Compress only collection responses.
   if ((value.messages || value.members || value.stickers) && json.length >= 1024 && acceptsGzip(res.req)) {
     res.setHeader('Content-Encoding', 'gzip')
     return pipeline([json], createGzip({ level: 4 }), res)
@@ -76,12 +96,14 @@ function send(res, value) {
 export function createDuckyTwister({
   host = '127.0.0.1', publicOrigin = '', trustProxy = false, registration = 'open', invite = '',
   dataDir = resolve(import.meta.dirname, 'data'), webDir = resolve(import.meta.dirname, '../dist'), updatesDir,
+  botToken, xRelayToken, xAuthorId,
   mail = { mode: 'disabled' }, mailer, moderatorIds = [], maxMiB = 2048, sessionMs = 30 * 86400_000,
 } = {}) {
   if (!['open', 'closed'].includes(registration)) throw new Error('REGISTRATION 必须是 open 或 closed')
   if (!Number.isSafeInteger(maxMiB) || maxMiB < 1) throw new Error('MAX_DB_MIB 需要是正整数')
   const origin = publicOrigin ? new URL(publicOrigin).origin : ''
   const updates = publishedUpdates(updatesDir)
+  const compat = compatibility(updatesDir, updates)
   if (origin && !/^https?:\/\//.test(origin)) throw new Error('PUBLIC_ORIGIN 需要使用 http 或 https')
   function allowedOrigin(req) {
     const source = req.headers.origin
@@ -97,20 +119,25 @@ export function createDuckyTwister({
   if (mailMode === 'local' && !mailer && (!['127.0.0.1', '::1'].includes(host) || trustProxy || (origin && !['127.0.0.1','[::1]'].includes(new URL(origin).hostname))))
     throw new Error('本机收件箱仅可用于回环地址，禁止代理和公网部署')
   const transport = mailer ?? (mailMode === 'disabled' ? null : createMailer(mail))
-  let store, moderation
+  const rate = rateLimiter()
+  let store, moderation, bot, lifecycle
   try {
     store = openStore(dataDir, maxMiB)
     moderation = createModeration(store, moderatorIds)
+    lifecycle = createLifecycle(store, { moderation, dataDir, maxMiB })
+    bot = createBot(store, { botToken, xRelayToken, xAuthorId, rate, moderation })
   } catch (error) {
     store?.db.close()
     transport?.close?.()
     throw error
   }
   const codes = verification(transport)
-  const auth = createAuth(store, { registration, invite, sessionMs, verification: codes, moderation })
-  const rate = rateLimiter()
+  const auth = createAuth(store, { registration, invite, sessionMs, verification: codes, moderation, lifecycle })
   const uploading = concurrency(8)
   const processing = concurrency(2)
+  const largeUploads = concurrency(2)
+  // Keep slow readers from pinning an unbounded number of 16 MiB SQLite results.
+  const largeDownloads = concurrency(8)
   const active = new Set()
   const sockets = new Set()
   const metrics = monitoring(store.db, dataDir)
@@ -138,7 +165,9 @@ export function createDuckyTwister({
     sockets.add(socket)
     socket.once('close', () => sockets.delete(socket))
   })
-  const live = realtime(server, store, auth, { allowedOrigin, clientIp, rate, moderation, postText })
+  const live = realtime(server, store, auth, { allowedOrigin, clientIp, rate, moderation, postText, bot, compat })
+  bot.attach(live)
+  store.social.attach(live)
 
   function trace(clientId, stage, at) {
     if (process.listenerCount('duckyTrace')) {
@@ -146,29 +175,52 @@ export function createDuckyTwister({
     }
   }
 
-  function postText(token, frame, received) {
+  function postText(token, frame, received, ip) {
     trace(frame.clientId, 'T3', received)
     const { user } = auth.session(token)
     auth.requireProfile(user)
     const id = numberId(frame.roomId)
     store.requireMember(id, user.id)
-    return publish(id, user.id, textPost(frame))
+    return publish(id, user.id, textPost(frame), ip)
   }
 
   // Keep deduplication and commit synchronous across both transports.
-  function publish(id, uid, body, image, voice) {
+  function publish(id, uid, body, ip, image, voice, attachment, forwarded = false) {
     const prior = store.existing(id, uid, body.clientId)
     if (prior) return { message: prior, replay: true }
-    moderation.checkPost(uid, body, image, voice)
+    moderation.checkPost(uid, body, image, voice, id)
     rate('post:' + uid, 120)
-    const message = store.append(id, uid, body, image, voice)
+    const prompt = !forwarded && id === store.plazaId && bot.trigger(uid, body, ip)
+    lifecycle.checkUpload(uid, { image, voice, attachment, body })
+    const message = store.transaction(() => {
+      const item = store.append(id, uid, body, image, voice, attachment)
+      if (prompt) bot.enqueue(uid, item.id, prompt)
+      return item
+    })
     trace(body.clientId, 'T4')
     live.broadcast({ type: 'message', message })
     trace(body.clientId, 'T5')
+    if (prompt) bot.notify(uid)
     return { message, replay: false }
   }
 
-  const room = userId => store.room(store.plazaId, userId, live.onlineCount(userId))
+  function room(uid, id = store.plazaId) {
+    if (id === store.plazaId) return store.room(id, uid, live.onlineCount(uid))
+    const { memberCount, onlineCount } = live.audience(id, uid)
+    return store.room(id, uid, onlineCount, memberCount)
+  }
+
+  function roomMembers(id, uid) {
+    if (id === store.plazaId) return live.members(uid)
+    const members = []
+    const params = new URLSearchParams({ limit: '80' })
+    for (;;) {
+      const page = store.directory(id, uid, params, live.state)
+      members.push(...page.members)
+      if (!page.more) return members
+      params.set('after', String(members.at(-1).id))
+    }
+  }
 
   async function route(req, res) {
     const received = process.listenerCount('duckyTrace') ? performance.timeOrigin + performance.now() : undefined
@@ -182,17 +234,12 @@ export function createDuckyTwister({
     }
     if (method === 'OPTIONS') {
       res.setHeader('Access-Control-Allow-Methods', 'GET, POST, PATCH, DELETE, OPTIONS')
-      res.setHeader('Access-Control-Allow-Headers', 'Authorization, Content-Type')
+      res.setHeader('Access-Control-Allow-Headers', 'Authorization, Content-Type, If-None-Match, X-Ducky-Client, X-Ducky-Instance')
       res.setHeader('Access-Control-Max-Age', '600')
       return res.writeHead(204).end()
     }
     if (method === 'GET' && path.startsWith('/api/updates/')) {
-      const candidate = /^\/api\/updates\/(windows|android)(?:\/([\d.]+\.(?:exe|apk)))?$/.exec(path)
-      if (!candidate) missing()
-      const entry = updates.get(candidate[1])
-      if (!candidate[2]) return send(res, { update: entry?.metadata ?? null })
-      if (!entry || entry.name !== candidate[2]) missing()
-      return entry.stream(res)
+      return updates.route(path, searchParams, res, send)
     }
     if (path === '/api/ready' && method === 'GET') {
       const ok = metrics.storage(store.plazaId).ok
@@ -203,7 +250,34 @@ export function createDuckyTwister({
       const mode = registration === 'closed' ? 'closed' : invite ? 'invite' : 'open'
       return send(res, { ok: true, registration: mode, emailVerification: mailMode })
     }
+    if (method === 'GET' && path === '/api/privacy/policy') return send(res, lifecycle.policy())
     const ip = clientIp(req)
+    if (path.startsWith('/api/bot/')) {
+      const result = await bot.route(req, path, ip)
+      if (result instanceof Uint8Array) {
+        res.setHeader('Content-Type', 'image/webp')
+        res.setHeader('Content-Length', result.length)
+        return res.end(result)
+      }
+      return send(res, result)
+    }
+    // Gate before login, credentials, request bodies and business dispatch. Only
+    // the read-only repair endpoints and separately authenticated bots bypass it.
+    const checking = method === 'GET' && path === '/api/compatibility'
+    const client = checking
+      ? compat.query(searchParams, ip)
+      : compat.identity(req.headers['x-ducky-client'], req.headers['x-ducky-instance'], ip)
+    compat.refresh()
+    const decision = compat.decide(client)
+    if (checking || decision.status !== 'compatible') {
+      const result = await compat.resolve(client, decision)
+      if (checking) return send(res, result)
+      if (result.status !== 'compatible') {
+        res.statusCode = 426
+        if (!req.complete) req.resume()
+        return send(res, { code: 'UPGRADE_REQUIRED', ...result })
+      }
+    }
     if (method === 'POST' && path === '/api/password/email-code') {
       rate('send:' + ip, 15)
       const result = await auth.resetCode(await jsonBody(req), ip, req.headers['accept-language'])
@@ -283,6 +357,18 @@ export function createDuckyTwister({
       return send(res, { user: updated })
     }
     auth.requireProfile(user)
+    if (path.startsWith('/api/privacy/')) {
+      return send(res, await lifecycle.route({ path, method, uid, readJson, live, rate }))
+    }
+    if (path === '/api/social' || path.startsWith('/api/social/')) {
+      const result = await store.social.route({ method, path, uid, readJson, live, rate, searchParams })
+      if (result === undefined) missing()
+      return send(res, result)
+    }
+    if (path === '/api/me/feedback') {
+      const task = () => bot.feedback(req, uid, ip, () => auth.session(token))
+      return send(res, req.method === 'POST' ? await processing(task) : await task())
+    }
     if (path === '/api/me/presence') {
       if (method === 'GET') return send(res, store.preferences(uid))
       if (method === 'PATCH') {
@@ -310,11 +396,11 @@ export function createDuckyTwister({
             auth.session(token)
             const upload = await processing(() => convertSticker(form.get('image')))
             auth.session(token)
-            return library.add(uid, form.get('name') ?? '', upload)
+            return library.add(uid, form.get('name') ?? '', upload, undefined, lifecycle.checkUpload)
           })
         } else {
           const { name, messageId } = await readJson()
-          result = library.add(uid, name, undefined, numberId(messageId))
+          result = library.add(uid, name, undefined, numberId(messageId), lifecycle.checkUpload)
         }
         if (!result.duplicate) live.notify(uid, { type: 'stickers' })
         return send(res, result)
@@ -349,12 +435,18 @@ export function createDuckyTwister({
       res.setHeader('Content-Length', data.length)
       return res.end(data)
     }
-    if (method === 'GET' && path === '/api/rooms') return send(res, { rooms: [room(uid)] })
+    if (method === 'GET' && path === '/api/rooms') {
+      const rooms = [room(uid)]
+      if (searchParams.get('imV5') === '1') {
+        for (const id of store.social.ids(uid)) rooms.push(room(uid, id))
+      }
+      return send(res, { rooms })
+    }
     if (method === 'POST' && (path === '/api/rooms' || path === '/api/join')) {
       throw new HttpError(403, 'PLAZA_ONLY', '仅支持公共广场')
     }
 
-    const match = /^\/api\/rooms\/(\d+)(?:\/(rotate|read|messages|search|members|mentions)(?:\/(\d+)\/(image|voice|recall))?)?$/.exec(path)
+    const match = /^\/api\/rooms\/(\d+)(?:\/(rotate|read|delivered|share|messages|search|members|mentions)(?:\/(\d+)\/(image|voice|file|recall))?)?$/.exec(path)
     if (!match) missing()
     const [, roomValue, action, messageValue, operation] = match
     const id = numberId(roomValue)
@@ -370,21 +462,44 @@ export function createDuckyTwister({
         trace(message.clientId, 'T5')
         return send(res, { message })
       }
+      if (method === 'GET' && (operation === 'file' ||
+        (operation === 'image' && searchParams.get('size') === 'original'))) {
+        rate('file-read:' + uid, 120)
+        return largeDownloads(() => {
+          const kind = operation === 'file' ? 'file' : 'original'
+          const messageId = numberId(messageValue)
+          const { version } = store.attachment(id, messageId, uid, kind, true)
+          if (notModified(res, uid, kind + ':1:' + version)) return
+          const { name, mime, data } = store.attachment(id, messageId, uid, kind)
+          const encoded = encodeURIComponent(name).replace(/['()*]/g, c => '%' + c.charCodeAt(0).toString(16))
+          res.setHeader('Content-Disposition', "attachment; filename*=UTF-8''" + encoded)
+          res.setHeader('Content-Security-Policy', "default-src 'none'; sandbox")
+          res.setHeader('Content-Type', operation === 'file' ? 'application/octet-stream' : mime)
+          res.setHeader('Content-Length', data.length)
+          return pipeline([data], res)
+        })
+      }
       if (operation === 'voice' && method === 'GET') {
         rate('voice-read:' + uid, 300)
         const { data, mime } = store.voice(id, numberId(messageValue), uid)
+        if (notModified(res, uid, data)) return
         res.setHeader('Content-Type', mime)
         res.setHeader('Content-Length', data.length)
         return res.end(data)
       }
       if (operation !== 'image' || method !== 'GET') missing()
-      rate('image-read:' + uid, 300)
-      const data = store.image(id, numberId(messageValue), searchParams.get('size') ?? 'thumb', uid)
+      const size = searchParams.get('size') ?? 'thumb'
+      rate((size === 'micro' ? 'micro-read:' : 'image-read:') + uid, size === 'micro' ? 500 : 300)
+      const messageId = numberId(messageValue)
+      const { version } = store.imageInfo(id, messageId, size, uid)
+      if (notModified(res, uid, size + ':1:' + version)) return
+      const data = size === 'micro' ? await store.micro(id, messageId, uid) : store.image(id, messageId, size, uid)
+      if (size === 'micro') auth.session(token)
       res.setHeader('Content-Type', 'image/webp')
       res.setHeader('Content-Length', data.length)
       return res.end(data)
     }
-    if (!action && method === 'GET') return send(res, { room: room(uid), members: live.members(uid) })
+    if (!action && method === 'GET') return send(res, { room: room(uid, id), members: roomMembers(id, uid) })
     if ((!action && method === 'DELETE') || (action === 'rotate' && method === 'POST')) {
       throw new HttpError(403, 'PLAZA_LOCKED', '广场不支持退出、解散或改码')
     }
@@ -397,7 +512,7 @@ export function createDuckyTwister({
       const body = await jsonBody(req, 96 * 1024)
       auth.session(token)
       store.requireMember(id, uid)
-      return send(res, search(store, uid, body))
+      return send(res, { ...search(store, uid, body, id), micro: true })
     }
     if (action === 'mentions' && method === 'GET') return send(res, store.inbox(id, uid))
     if (action === 'mentions' && method === 'POST') {
@@ -408,6 +523,25 @@ export function createDuckyTwister({
       if (changed) live.notify(uid, { type: 'mentions', roomId: id, ...inbox })
       return send(res, inbox)
     }
+    if (action === 'delivered' && method === 'POST') {
+      const { messageId } = await readJson()
+      live.receipt(id, uid, messageId)
+      return send(res, { ok: true })
+    }
+    if (action === 'share' && method === 'POST') {
+      const request = await readJson()
+      const source = numberId(request.sourceRoomId)
+      const clientId = validateClientId(request.clientId)
+      check(source !== id, '请选择另一个会话')
+      store.requireMember(id, uid, true)
+      store.requireMember(source, uid)
+      const prior = store.existing(id, uid, clientId)
+      if (prior) return send(res, { message: prior })
+      rate('share:' + uid, 30)
+      const { body, image, attachment } = store.shareContent(source, uid, numberId(request.messageId))
+      const { message } = publish(id, uid, { ...body, clientId }, ip, image, undefined, attachment, true)
+      return send(res, { message })
+    }
     if (action === 'read' && method === 'POST') {
       const { messageId } = await readJson()
       store.requireMember(id, uid)
@@ -416,30 +550,39 @@ export function createDuckyTwister({
     }
     if (action === 'messages' && method === 'GET') {
       if (searchParams.get('q')) rate('search:' + uid, 60)
-      return send(res, store.history(id, searchParams, uid))
+      const result = store.history(id, searchParams, uid)
+      if (searchParams.get('images') === '1') result.micro = true
+      return send(res, result, uid)
     }
     if (action === 'messages' && method === 'POST') {
-      return uploading(async () => {
+      const small = Number(req.headers['content-length']) <= 4 * 1024 * 1024 + 16384
+      const schedule = small ? uploading : largeUploads
+      return schedule(async () => {
         const body = await messageBody(req)
         trace(body.clientId, 'T3', received)
         auth.session(token)
         store.requireMember(id, uid)
-        let image, voice
-        if (body.image || body.voice) {
+        let image, voice, attachment
+        if (body.image || body.voice || body.file) {
           const prior = store.existing(id, uid, body.clientId)
           if (prior) return send(res, { message: prior })
-          moderation.checkMuted(uid)
-          if (body.voice) {
+          if (id === store.plazaId) moderation.checkMuted(uid)
+          else store.requireMember(id, uid, true)
+          if (body.file) {
+            rate('file-write:' + uid, 15)
+            attachment = await parseDocument(body.file)
+          } else if (body.voice) {
             rate('voice-write:' + uid, 30)
             voice = await processing(() => parseVoice(body.voice))
           } else {
             rate('image-write:' + uid, 15)
-            image = await processing(() => convertImage(body.image))
+            image = await processing(() => convertImage(body.image, body.original))
+            attachment = image.original
           }
           auth.session(token)
           store.requireMember(id, uid)
         }
-        const { message } = publish(id, uid, body, image, voice)
+        const { message } = publish(id, uid, body, ip, image, voice, attachment)
         return send(res, { message })
       })
     }
@@ -450,6 +593,7 @@ export function createDuckyTwister({
     db: store.db,
     metrics: () => metrics.snapshot(store.plazaId, live.onlineCount()),
     async listen(port = 47831) {
+      await bot.initialize()
       server.listen(port, host)
       await once(server, 'listening')
       const address = server.address()

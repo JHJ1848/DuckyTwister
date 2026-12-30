@@ -1,0 +1,186 @@
+.dialog.vault-panel {
+  width: min(468px, calc(100vw - 30px));
+}
+.vault-panel .panel-body {
+  gap: 15px;
+  overflow-anchor: none;
+  padding-top: 0;
+}
+.vault-panel h3 {
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--strong);
+}
+.vault-panel p,
+.vault-panel bdi {
+  font-size: 13px;
+  line-height: 1.6;
+  overflow-wrap: anywhere;
+  color: var(--muted);
+}
+.vault-panel bdi {
+  display: block;
+  user-select: text;
+  font:
+    13px/1.55 'Cascadia Mono',
+    Consolas,
+    monospace;
+  white-space: pre-wrap;
+  color: var(--text);
+  padding: 9px 11px;
+  border-radius: 10px;
+  background: var(--glass-chip, var(--input));
+  border: 1px solid var(--line);
+}
+.vault-heading,
+.vault-actions,
+.vault-status > div,
+.vault-usage dt {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.vault-heading {
+  justify-content: space-between;
+  margin-bottom: -11px;
+}
+.vault-heading .icon-btn {
+  width: 33px;
+  height: 33px;
+  margin-right: -5px;
+}
+.vault-usage {
+  display: grid;
+  gap: 12px;
+}
+.vault-usage strong {
+  font-size: 28px;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.25;
+  letter-spacing: -0.035em;
+}
+.vault-meter {
+  display: flex;
+  border-radius: 12px;
+  overflow: hidden;
+  height: 7px;
+  background: var(--input);
+}
+.vault-meter span,
+.vault-usage dt::before {
+  background: var(--strong);
+}
+.vault-meter span:nth-child(2),
+.vault-usage dl div:nth-child(2) dt::before {
+  opacity: 0.75;
+}
+.vault-meter span:nth-child(3),
+.vault-usage dl div:nth-child(3) dt::before {
+  opacity: 0.5;
+}
+.vault-meter span:nth-child(4),
+.vault-usage dl div:nth-child(4) dt::before {
+  opacity: 0.29;
+}
+.vault-usage dl {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px 22px;
+  margin: 0;
+}
+.vault-usage dl > div {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px 6px;
+  font-size: 13px;
+}
+.vault-usage dt {
+  color: var(--muted);
+}
+.vault-usage dt::before {
+  content: '';
+  height: 7px;
+  width: 7px;
+  border-radius: 50%;
+}
+.vault-usage dd {
+  margin: 0;
+  color: var(--strong);
+  font-variant-numeric: tabular-nums;
+}
+.vault-location,
+.vault-purge,
+.vault-old,
+.vault-confirm,
+.vault-status {
+  display: grid;
+  gap: 10px;
+}
+.vault-location,
+.vault-old {
+  border-top: 1px solid var(--line);
+  padding-top: 16px;
+}
+.vault-status:empty {
+  display: none;
+}
+.vault-status,
+.vault-confirm {
+  border-radius: 14px;
+  border: 1px solid var(--line);
+  background: var(--glass-chip, var(--input));
+  padding: 12px;
+  font-size: 13px;
+}
+.vault-status > div > svg {
+  flex: none;
+}
+.vault-status > div span {
+  flex: 1;
+}
+.vault-status progress {
+  display: block;
+  width: 100%;
+  height: 6px;
+  accent-color: var(--strong);
+}
+.vault-actions {
+  flex-wrap: wrap;
+}
+.vault-panel .vault-actions button {
+  flex: 1 1 auto;
+}
+.vault-panel :is(.primary, .secondary) {
+  font-size: 13px;
+  padding: 9px 12px;
+  min-height: 40px;
+}
+.vault-panel button:disabled {
+  opacity: 0.47;
+  cursor: default;
+}
+.vault-confirm p {
+  color: var(--text);
+}
+.vault-old > div + div {
+  border-top: 1px solid var(--line);
+  padding-top: 12px;
+}
+.vault-old .text-btn {
+  font-size: 13px;
+  min-height: 38px;
+}
+@media (max-width: 420px) {
+  .vault-panel .panel-body {
+    padding-inline: 16px;
+  }
+  .vault-usage dl {
+    grid-template-columns: 1fr;
+    gap: 7px;
+  }
+  .vault-actions button {
+    min-width: 132px;
+  }
+}

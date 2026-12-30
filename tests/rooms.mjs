@@ -35,12 +35,17 @@ function check(page) {
 }
 
 async function register(page, name, register = true) {
+  await page.addInitScript(() => localStorage.setItem('ducky:skip-guide', '1'))
   await page.goto(url + '?preview=list')
   await page.locator('.login').waitFor()
   assert.equal(await page.locator('.shell').count(), 0)
   const email = (name.startsWith('岸边') ? 'alice' : 'bob') + '@example.org'
   if (register) {
     await button(page, '注册账号').click()
+    const consent = page.locator('[name=consent]')
+    await consent.waitFor()
+    assert.equal(await consent.isChecked(), false)
+    await consent.check()
     await page.locator('[name=email]').fill(email)
     await button(page, '获取验证码').click()
     const cooldown = page.getByRole('button', { name: /^\d+ 秒后重发$/ })
@@ -115,11 +120,16 @@ async function clean(page) {
     await page.evaluate(() => {
       const invalid = []
       for (const el of document.querySelectorAll(
-        'main,.scroll,.composer,.conversation,.roster,.panel-body,.login,.dialog-inner',
+        'main,.scroll,.composer,.conversation,.roster,.social-rail,.panel-body,.login,.dialog-inner',
       )) {
+        // The draggable divider intentionally straddles the sidebar edge.
+        const grip = el.querySelector(':scope > .rail-resize')
+        const overhang = grip
+          ? Math.max(0, Math.ceil(grip.getBoundingClientRect().right - el.getBoundingClientRect().right))
+          : 0
         if (
           el.clientWidth &&
-          (el.scrollWidth > el.clientWidth + 1 || el.getBoundingClientRect().right > innerWidth + 1)
+          (el.scrollWidth > el.clientWidth + overhang + 1 || el.getBoundingClientRect().right > innerWidth + 1)
         )
           invalid.push(el.className)
       }
@@ -209,7 +219,7 @@ try {
   await button(dialog(alice), '保存').click()
   await alice.locator('.my-profile img[src^="blob:"]').waitFor()
   await input(alice).fill('正在写')
-  await bob.locator('.typing').filter({ hasText: '正在输入' }).waitFor({ state: 'attached' })
+  await bob.locator('.typing-people').filter({ hasText: '输入中' }).locator('img').waitFor()
   await post(alice, '只在本轮测试数据中，周六去看海 🌊', true)
   await bubble(bob, '周六去看海').waitFor()
   await bob.locator('.message-face img[src^="blob:"]').waitFor()
@@ -278,7 +288,7 @@ try {
   report.thumbnailBytes = sizes[0][1]
   assert(report.thumbnailBytes < 65000)
   await button(bob, '查看大图').click()
-  const large = bob.locator('.lightbox .chat-photo img')
+  const large = bob.locator('.lightbox .resource-photo-stage img, .lightbox .chat-photo img')
   await large.waitFor()
   await large.evaluate((img) => img.decode())
   assert.deepEqual(
@@ -318,8 +328,8 @@ try {
   await dialog(alice).locator('.chat-photo img').nth(1).waitFor()
   await button(dialog(alice), '关闭').click()
   await button(alice, '搜索消息').click()
-  await dialog(alice).locator('input').fill('海边车站')
-  await dialog(alice).getByText('[图片] 海边车站').click()
+  await dialog(alice).locator('.search-toolbar input').fill('海边车站')
+  await dialog(alice).locator('.search-snippet').filter({ hasText: '[图片] 海边车站' }).click()
   await alice.locator('.highlight').filter({ hasText: '海边车站' }).waitFor()
 
   await menu(alice, '海边车站', '收藏')
@@ -327,12 +337,12 @@ try {
   await dialog(alice).getByText('[图片] 海边车站').waitFor()
   await button(dialog(alice), '关闭').click()
   await button(bob, '查看大图').first().click()
-  await bob.locator('.lightbox img').waitFor()
+  await large.waitFor()
   await menu(alice, '海边车站', '撤回')
   await bob.locator('.lightbox').waitFor({ state: 'detached' })
   await alice.locator('.recalled').nth(1).waitFor()
   await button(alice, '搜索消息').click()
-  await dialog(alice).locator('input').fill('海边车站')
+  await dialog(alice).locator('.search-toolbar input').fill('海边车站')
   await dialog(alice).getByText('没有找到相关消息').waitFor()
   await button(dialog(alice), '关闭').click()
   await button(alice, '设置').click()

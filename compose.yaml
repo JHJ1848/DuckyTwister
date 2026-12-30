@@ -1,7 +1,7 @@
 name: duckytwister-chat
 services:
   chat:
-    image: duckytwister-chat:0.4.0
+    image: ${DUCKYTWISTER_IMAGE:-duckytwister-chat:0.6.0}
     build:
       context: .
       args:
@@ -16,10 +16,12 @@ services:
     ports:
       - "127.0.0.1:${DUCKYTWISTER_PORT:-47831}:47831"
     volumes:
+      - ./updates:/srv/duckytwister/updates:ro
       - chatdata:/var/lib/duckytwister
     tmpfs:
       - /tmp:size=64m,noexec,nosuid
     environment:
+      UPDATES_DIR: /srv/duckytwister/updates
       DEPLOYMENT_MODE: ${DEPLOYMENT_MODE:-production}
       PUBLIC_ORIGIN: ${PUBLIC_ORIGIN:-}
       PUBLIC_PATH: ${PUBLIC_PATH:-}
@@ -34,6 +36,13 @@ services:
       SMTP_FROM: ${SMTP_FROM:-}
       REGISTRATION: ${REGISTRATION:-closed}
       REGISTER_INVITE: ${REGISTER_INVITE:-}
+      RETENTION_ENABLED: ${RETENTION_ENABLED:-0}
+      PLAZA_RETENTION_DAYS: ${PLAZA_RETENTION_DAYS:-90}
+      CHAT_RETENTION_DAYS: ${CHAT_RETENTION_DAYS:-180}
+      MEDIA_RETENTION_DAYS: ${MEDIA_RETENTION_DAYS:-30}
+      FILE_RETENTION_DAYS: ${FILE_RETENTION_DAYS:-15}
+      DAILY_UPLOAD_MIB: ${DAILY_UPLOAD_MIB:-100}
+      USER_MEDIA_MIB: ${USER_MEDIA_MIB:-500}
       MAX_DB_MIB: ${MAX_DB_MIB:-2048}
     logging:
       driver: json-file
@@ -42,3 +51,4 @@ services:
         max-file: "3"
 volumes:
   chatdata:
+    name: ${DUCKYTWISTER_DATA_VOLUME:-${COMPOSE_PROJECT_NAME}_chatdata}

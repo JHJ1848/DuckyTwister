@@ -1,0 +1,8 @@
+{
+  "modelEnabled": false,
+  "dailyTokens": 50000,
+  "dailyUsd": 1,
+  "maxPerUserMinute": 6,
+  "maxGlobalMinute": 80,
+  "retentionDays": 90
+}

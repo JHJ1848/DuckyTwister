@@ -1,5 +1,147 @@
+import compat from './compat'
+import capabilities from './capabilities'
+import album from '../albumLocales'
+import workspace from './workspace'
+import privacy from './privacy'
+import voice from './voice'
+import social from './social'
+import drag from './drag'
+import media from './media'
+import updates from './updates'
+import resources from './resources'
+import tickets from './tickets'
 // Simplified Chinese UI source -> Traditional Chinese, English, Japanese, Korean.
 const messages: Record<string, [string, string, string, string]> = {
+  存储与数据: ['儲存與資料', 'Storage & data', 'ストレージとデータ', '저장공간 및 데이터'],
+  '目标磁盘空间不足，请腾出空间或选择其他目录。': [
+    '目標磁碟空間不足，請釋放空間或選擇其他資料夾。',
+    'The destination drive is full. Free up space or choose a different folder.',
+    '移動先の空き容量が不足しています。容量を確保するか別のフォルダを選択してください。',
+    '대상 드라이브의 여유 공간이 부족합니다. 공간을 확보하거나 다른 폴더를 선택하세요.',
+  ],
+  '无法访问目录，请检查磁盘连接和读写权限。': [
+    '無法存取資料夾，請檢查磁碟連線與讀寫權限。',
+    'Cannot access this folder. Check the drive connection and read/write permissions.',
+    'フォルダにアクセスできません。ドライブの接続と読み書きの権限を確認してください。',
+    '폴더에 접근할 수 없습니다. 드라이브 연결 및 읽기·쓰기 권한을 확인하세요.',
+  ],
+  '文件校验未通过，请刷新后重试。': [
+    '檔案驗證未通過，請重新整理後再試。',
+    'File verification failed. Refresh and try again.',
+    'ファイルを検証できませんでした。更新して再試行してください。',
+    '파일 검증에 실패했습니다. 새로 고친 후 다시 시도하세요.',
+  ],
+  '无法确认目录安全，请选择独立的本地文件夹。': [
+    '無法確認目錄安全，請選擇獨立的本機資料夾。',
+    'This folder could not be verified. Choose a separate folder on a local drive.',
+    'フォルダの安全性を確認できません。専用のローカルフォルダを選択してください。',
+    '폴더가 안전한지 확인할 수 없습니다. 별도의 로컬 폴더를 선택하세요.',
+  ],
+  '数据正在使用中，请稍后刷新。': [
+    '資料正在使用中，請稍後重新整理。',
+    'Data is in use. Refresh in a moment.',
+    'データは使用中です。しばらくしてから更新してください。',
+    '데이터를 사용 중입니다. 잠시 후 새로 고치세요.',
+  ],
+  '等待超时，请刷新以确认当前存储位置。': [
+    '等候逾時，請重新整理以確認目前的儲存位置。',
+    'The request timed out. Refresh to check the active folder.',
+    'タイムアウトしました。更新して現在の保存先を確認してください。',
+    '응답 시간이 초과되었습니다. 새로 고쳐 현재 저장 위치를 확인하세요.',
+  ],
+  '未能完成本机存储操作，请刷新后重试。': [
+    '無法完成本機儲存操作，請重新整理後再試。',
+    'Could not finish the storage operation. Refresh and try again.',
+    'ストレージの操作を完了できませんでした。更新して再試行してください。',
+    '저장공간 작업을 완료하지 못했습니다. 새로 고친 후 다시 시도하세요.',
+  ],
+  正在复制数据: ['正在複製資料', 'Copying data', 'データをコピー中', '데이터 복사 중'],
+  正在校验文件: ['正在驗證檔案', 'Verifying files', 'ファイルを検証中', '파일 검증 중'],
+  正在切换目录: ['正在切換資料夾', 'Switching folders', '保存先を切り替え中', '폴더 전환 중'],
+  正在计算本机用量: [
+    '正在計算本機用量',
+    'Calculating local storage use',
+    '端末の使用量を計算中',
+    '기기 사용량 계산 중',
+  ],
+  正在清理: ['正在清理', 'Cleaning up', '整理中', '정리 중'],
+  请选择目标目录: [
+    '請選擇目標資料夾',
+    'Choose a destination folder',
+    '移動先フォルダを選択',
+    '대상 폴더를 선택하세요',
+  ],
+  正在恢复默认位置: [
+    '正在還原預設位置',
+    'Restoring the default folder',
+    '既定のフォルダに戻しています',
+    '기본 위치로 복원 중',
+  ],
+  当前账号的本机用量: [
+    '目前帳號的本機用量',
+    'On this device for this account',
+    'このアカウントの端末使用量',
+    '이 계정의 기기 사용량',
+  ],
+  存储位置未更改: [
+    '儲存位置未變更',
+    'Storage location unchanged',
+    '保存先は変わりませんでした',
+    '저장 위치가 변경되지 않았습니다',
+  ],
+  '迁移完成，正在使用新目录。': [
+    '移轉完成，正在使用新資料夾。',
+    'Move complete. The new folder is active.',
+    '移動が完了しました。新しい保存先を使用しています。',
+    '이동이 완료되었습니다. 새 폴더를 사용 중입니다.',
+  ],
+  旧副本已清理: ['舊副本已清理', 'Old copy removed', '古いコピーを削除しました', '이전 사본을 정리했습니다'],
+  已清理本机缓存: [
+    '已清理本機快取',
+    'Local cache cleared',
+    '端末のキャッシュを消去しました',
+    '기기 캐시를 지웠습니다',
+  ],
+  '将本账号的数据迁回默认位置，原目录保留为旧副本。': [
+    '將本帳號的資料移回預設位置，原資料夾保留為舊副本。',
+    'Move this account’s data to the default folder and keep a copy in the current folder.',
+    'このアカウントのデータを既定の場所に戻し、現在のフォルダにコピーを残します。',
+    '이 계정의 데이터를 기본 위치로 옮기고 현재 폴더에 사본을 남깁니다.',
+  ],
+  '仅清理当前目录的历史和媒体缓存。草稿、待发送内容、设置和旧副本都会保留。': [
+    '只清理目前資料夾的歷史與媒體快取。草稿、待傳送內容、設定和舊副本都會保留。',
+    'Clear cached history and media in the current folder only. Drafts, unsent items, settings and old copies stay intact.',
+    '現在のフォルダの履歴とメディアのキャッシュのみ消去します。下書き、未送信の内容、設定、古いコピーは残ります。',
+    '현재 폴더의 대화 기록 및 미디어 캐시만 지웁니다. 초안, 미전송 항목, 설정, 이전 사본은 유지됩니다.',
+  ],
+  '确认清理此目录中本账号的旧副本？清理后无法撤销。': [
+    '清除此資料夾中本帳號的舊副本？清理後無法復原。',
+    'Remove this account’s old copy from this folder? This cannot be undone.',
+    'このフォルダからこのアカウントの古いコピーを削除しますか？元に戻せません。',
+    '이 폴더에서 이 계정의 이전 사본을 삭제할까요? 되돌릴 수 없습니다.',
+  ],
+  确认迁移: ['確認移轉', 'Move data', '移動する', '이동 확인'],
+  确认清理: ['確認清理', 'Clear now', '消去する', '정리 확인'],
+  存储位置: ['儲存位置', 'Storage location', '保存先', '저장 위치'],
+  选择目录: ['選擇資料夾', 'Choose folder', 'フォルダを選択', '폴더 선택'],
+  恢复默认位置: ['還原預設位置', 'Restore default', '既定の場所に戻す', '기본 위치 복원'],
+  '仅迁移本账号在此设备上的受管数据。云端记录、WebView2 登录与偏好设置、自己另存的文件均不移动。': [
+    '只移轉本帳號在這台裝置上的受管資料。雲端紀錄、WebView2 登入與偏好設定、自行另存的檔案都不移動。',
+    'Only this account’s app-managed local data moves. Cloud history, WebView2 sign-in data and preferences, and files you saved separately stay where they are.',
+    '移動するのはこのアカウントの端末内でアプリが管理するデータだけです。クラウド履歴、WebView2 のログイン情報と設定、個別に保存したファイルは移動しません。',
+    '이 기기에서 앱이 관리하는 현재 계정의 데이터만 옮깁니다. 클라우드 기록, WebView2 로그인 정보 및 환경설정, 따로 저장한 파일은 이동하지 않습니다.',
+  ],
+  清理本机缓存: ['清理本機快取', 'Clear local cache', '端末のキャッシュを消去', '기기 캐시 정리'],
+  旧副本: ['舊副本', 'Previous copies', '以前のコピー', '이전 사본'],
+  '请先核对新目录中的数据，再决定是否清理。': [
+    '請先核對新資料夾中的資料，再決定是否清理。',
+    'Check the new folder before removing any copies.',
+    '削除する前に新しいフォルダのデータを確認してください。',
+    '사본을 삭제하기 전에 새 폴더의 데이터를 확인하세요.',
+  ],
+  清理旧副本: ['清理舊副本', 'Remove old copy', '古いコピーを削除', '이전 사본 삭제'],
+  '在 X 查看原帖': ['在 X 查看原文', 'View post on X', 'X で投稿を見る', 'X에서 원문 보기'],
+  复制原帖链接: ['複製原文連結', 'Copy post link', '投稿リンクをコピー', '게시물 링크 복사'],
   '暂时无法连接，请检查网络后重试。': [
     '暫時無法連線，請檢查網路後重試。',
     "Can't connect. Check your network and retry.",
@@ -828,6 +970,12 @@ const messages: Record<string, [string, string, string, string]> = {
     'px. Tap a thumbnail for the full image.',
     'px。タップすると大きな画像を読み込みます。',
     '픽셀. 썸네일을 누르면 큰 사진을 불러옵니다.',
+  ],
+  '服务地址已更新，请重新启动应用并登录。': [
+    '服務地址已更新，請重新啟動應用並登入。',
+    'Server updated. Restart the app and sign in.',
+    '接続先が更新されました。アプリを再起動してログインしてください。',
+    '서버 주소가 변경되었습니다. 앱을 다시 시작하고 로그인하세요.',
   ],
   版本与更新: ['版本與更新', 'Version & updates', 'バージョンと更新', '버전 및 업데이트'],
   退出登录: ['登出', 'Sign out', 'ログアウト', '로그아웃'],
@@ -1842,4 +1990,18 @@ const messages: Record<string, [string, string, string, string]> = {
     '0.4~60초 음성을 보내세요',
   ],
 }
-export default messages
+export default {
+  ...messages,
+  ...media,
+  ...updates,
+  ...resources,
+  ...tickets,
+  ...voice,
+  ...social,
+  ...drag,
+  ...privacy,
+  ...workspace,
+  ...compat,
+  ...album,
+  ...capabilities,
+}

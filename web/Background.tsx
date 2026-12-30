@@ -67,6 +67,10 @@ export function useBackgroundService({ chat, logout, settings, jump }: Props) {
     dnd: cache.get(client.key + 'dnd', false),
   })
   const last = useRef(0)
+  const rooms = useRef(chat.rooms)
+  rooms.current = chat.rooms
+  const unread = chat.rooms.reduce((n, r) => n + (r.dnd || r.hidden ? 0 : r.unread), 0)
+  const jumps = useRef(new Map<number, number>())
   const seq = useRef(0)
   const latest = useRef({ prefs, presence, settings, logout, jump, active })
   latest.current = { prefs, presence, settings, logout, jump, active }
@@ -101,11 +105,11 @@ export function useBackgroundService({ chat, logout, settings, jump }: Props) {
       lang: locale,
       account: me.name,
       online: status === 'up',
-      unread: active?.unread || 0,
+      unread,
       notifications: prefs.desktop,
       dnd: presence.dnd,
     })
-  }, [locale, me.name, status, active?.unread, prefs.desktop, presence.dnd])
+  }, [locale, me.name, status, unread, prefs.desktop, presence.dnd])
   useEffect(() => {
     if (status !== 'up' || !client.imV3) return
     const n = ++seq.current
@@ -139,7 +143,7 @@ export function useBackgroundService({ chat, logout, settings, jump }: Props) {
       if (action === 'logout') state.logout()
       if (action === 'settings') state.settings()
       if (action === 'jump' && state.active && Number.isSafeInteger(id) && id > 0)
-        state.jump({ roomId: state.active.id, id })
+        state.jump({ roomId: jumps.current.get(id) ?? state.active.id, id })
       if (action === 'notifications') prefsPatch({ desktop: !!value })
       if (action === 'dnd') void change({ dnd: !!value })
     }
@@ -163,7 +167,12 @@ export function useBackgroundService({ chat, logout, settings, jump }: Props) {
       last.current = m.id
       if (m.recalled || m.user.id === client.user.id) return
       const mention = m.mentions?.some((x) => x.userId === client.user.id) === true
-      const allowed = () => !latest.current.presence.dnd && !silent(latest.current.prefs)
+      const room = rooms.current.find((r) => r.id === m.roomId)
+      if (!room || room.dnd || room.hidden) return
+      const allowed = () =>
+        rooms.current.some((r) => r.id === m.roomId && !r.dnd && !r.hidden) &&
+        !latest.current.presence.dnd &&
+        !silent(latest.current.prefs)
       if (!allowed()) return
       play(mention ? 'mention' : 'incoming')
       if (!host || reading() || !latest.current.prefs.desktop || (mention && !latest.current.prefs.mention))
@@ -171,9 +180,12 @@ export function useBackgroundService({ chat, logout, settings, jump }: Props) {
       const request = ++ticket
       clearTimeout(timer)
       timer = window.setTimeout(async () => {
-        const avatar = latest.current.prefs.private || trayState().privacy ? undefined : await icon(m.user)
+        const avatar =
+          !room.isPlaza || latest.current.prefs.private || trayState().privacy ? undefined : await icon(m.user)
         if (!alive || request !== ticket || reading() || !allowed() || !latest.current.prefs.desktop) return
-        const hide = latest.current.prefs.private || trayState().privacy
+        jumps.current.set(m.id, m.roomId)
+        if (jumps.current.size > 32) jumps.current.delete([...jumps.current.keys()][0])
+        const hide = !room.isPlaza || latest.current.prefs.private || trayState().privacy
         sendTray('notify', {
           id: m.id,
           mention,

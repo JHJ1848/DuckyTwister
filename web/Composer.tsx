@@ -1,22 +1,32 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
-import { ArrowUp, ImagePlus, Smile, X, WifiOff } from 'lucide-react'
-import type { Attachment, Mention, Post, Quote, Sticker, User } from './model'
-import { bytes, cache, day, errorText, optimize, time, uuid } from './model'
-import { IconButton, useObjectURL } from './ui'
+import { ArrowUp, Smile, X, WifiOff } from 'lucide-react'
+import type { Client, Message, Mention, Post, Quote, Sticker, User } from './model'
+import { offsetAt, useComposerHeight, useTyping } from './MediaComposer'
+import { cache, day, time, uuid, errorText, quote } from './model'
+import { MediaPicker, MediaTray, addMedia, hasMedia, type MediaDraft } from './MediaPicker'
+import { IconButton } from './ui'
 import { StickerPanel } from './StickerPanel'
 import { VoiceRecorder } from './Voice'
 import { editText, MentionHighlights, MentionMenu, replaceText, triggerAt, type Trigger } from './Mentions'
 import type { Rooms } from './useRooms'
 
-export type Draft = {
+export type Draft = MediaDraft & {
   text: string
   mentions?: Mention[]
-  file?: Attachment
   replyTo?: Quote
   clientId?: string
   missing?: boolean
 }
 export type Drafts = Map<number, Draft>
+// File handles live only for this authenticated client. Switching conversations
+// remounts Composer but must not share attachments with the next account.
+const accountDrafts = new WeakMap<Client, Drafts>()
+export function forgetDraft(client: Client, id: number) {
+  accountDrafts.get(client)?.delete(id)
+  cache.remove(client.key + 'draft:' + id)
+  const legacy = client.key + 'draft'
+  if (cache.get<{ roomId?: number } | null>(legacy, null)?.roomId === id) cache.remove(legacy)
+}
 function restore(key: string, roomId: number): Draft {
   const saved = cache.get<(Draft & { roomId: number }) | null>(key, null)
   if (saved?.roomId !== roomId || typeof saved.text !== 'string') return { text: '' }
@@ -44,20 +54,23 @@ type Props = {
   chat: Rooms
   drafts: Drafts
   compact: boolean
+  onQuote?: (message: Message) => void
   mention?: User
   clearMention?: () => void
   recent?: User[]
   reply?: Quote
   clearReply: () => void
-  drop?: File
+  drop?: File | File[]
+  sendBatch: (posts: Post[]) => boolean
   clearDrop: () => void
   sent: (post: Post) => boolean
 }
 
 export function Composer({
   chat,
-  drafts,
+  drafts: initial,
   compact,
+  onQuote,
   mention,
   clearMention,
   recent,
@@ -66,22 +79,29 @@ export function Composer({
   drop,
   clearDrop,
   sent,
+  sendBatch,
 }: Props) {
   const { client, active, notice, link, status } = chat,
     id = active!.id
-  const key = client.key + 'draft'
+  const legacy = client.key + 'draft'
+  const key = legacy + ':' + id
+  const drafts = accountDrafts.get(client) ?? initial
+  accountDrafts.set(client, drafts)
   const [draft, update] = useState<Draft>(() => {
-    const restored = drafts.get(id) || restore(key, id)
+    const restored = drafts.get(id) || restore(cache.get(key, null) ? key : legacy, id)
     drafts.set(id, restored)
     return restored
   })
-  const [busy, setBusy] = useState(false)
+  useEffect(() => {
+    const prior = cache.get<{ roomId?: number } | null>(legacy, null)
+    if (prior?.roomId === id && (cache.get(key, null) || cache.set(key, prior))) cache.remove(legacy)
+  }, [legacy, id, key])
   const [now, tick] = useState(Date.now)
-  const until = chat.me.mutedUntil || 0
+  const until = Math.max(chat.me.mutedUntil || 0, active?.mutedUntil || 0)
   const muted = until > now
   const revision = useRef(chat.revision)
   const mounted = useRef(true)
-  useEffect(() => {
+  useLayoutEffect(() => {
     mounted.current = true
     return () => {
       mounted.current = false
@@ -99,30 +119,31 @@ export function Composer({
   }, [until])
   const [trigger, setTrigger] = useState<Trigger>()
   const [emojis, setEmojis] = useState(false)
-  const input = useRef<HTMLInputElement>(null),
-    area = useRef<HTMLTextAreaElement>(null),
+  const [mine, setMine] = useState(false)
+  const voiceEntry = useRef<() => void>(null)
+  const area = useRef<HTMLTextAreaElement>(null),
     tool = useRef<HTMLDivElement>(null)
-  const typing = useRef(0),
-    isComposing = useRef(false),
-    processing = useRef(0),
+  const signal = useTyping(chat, muted)
+  const { height, control } = useComposerHeight()
+  const isComposing = useRef(false),
     posting = useRef(false)
-  const photo = useObjectURL(draft.file?.file)
-  const ready = !!(draft.text.trim() || draft.file) && !busy && !draft.missing && !muted
+  const ready = !!(draft.text.trim() || hasMedia(draft)) && !draft.missing && !muted
   const size = Array.from(draft.text).length
   const storeDraft = useCallback(
     (next: Draft) => {
       if (!mounted.current) return
       drafts.set(id, next)
+
       // Never persist quoted text or image data. Restored partial drafts require
       // an explicit choice before sending without the original attachment.
-      if (next.text || next.file || next.clientId) {
+      if (next.text || hasMedia(next) || next.clientId) {
         if (
           !cache.set(key, {
             roomId: id,
             text: next.text,
             mentions: next.mentions,
             clientId: next.clientId,
-            missing: !!(next.file || next.replyTo || next.missing),
+            missing: !!(hasMedia(next) || next.replyTo || next.missing),
           })
         ) {
           cache.remove(key)
@@ -131,7 +152,7 @@ export function Composer({
       } else cache.remove(key)
       update(next)
     },
-    [drafts, id, key, notice],
+    [drafts, id, key, legacy, notice],
   )
   const change = useCallback(
     (partial: Partial<Draft>) => {
@@ -145,9 +166,27 @@ export function Composer({
   }
   useLayoutEffect(() => {
     const el = area.current!
-    el.style.height = 'auto'
-    el.style.height = Math.min(144, el.scrollHeight) + 'px'
-  }, [draft.text])
+    if (emojis) return // Keep textarea and panel anchors fixed while inserting.
+    const fit = () => {
+      el.style.height = 'auto'
+      el.style.height =
+        Math.max(matchMedia('(min-width:760px)').matches ? height : 40, Math.min(144, el.scrollHeight)) + 'px'
+    }
+    fit()
+    window.addEventListener('resize', fit)
+    return () => window.removeEventListener('resize', fit)
+  }, [draft.text, emojis, height])
+  const emojiRange = useRef<[number, number]>([0, 0])
+  function toggleEmoji() {
+    const el = area.current!
+    if (!emojis) {
+      emojiRange.current = [el.selectionStart, el.selectionEnd]
+      el.blur()
+      setTrigger(undefined)
+    }
+    setMine(false)
+    setEmojis(!emojis)
+  }
   useEffect(() => {
     if (!emojis) return
     const outside = (e: Event) => {
@@ -156,7 +195,7 @@ export function Composer({
     const esc = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
         setEmojis(false)
-        focus()
+        if (matchMedia('(pointer:fine)').matches) focus()
       }
     }
     const back = (e: Event) => {
@@ -184,25 +223,27 @@ export function Composer({
       storeDraft({ ...draft, replyTo: undefined })
     revision.current = chat.revision
   }, [chat.recalled, chat.revision, draft, status, storeDraft])
+  const waiting = status === 'connecting' ? '正在连接…' : status === 'down' ? '正在重连…' : undefined
+  const mentionIssue = muted
+    ? '禁言期间无法提及成员'
+    : (waiting ??
+      (chat.directoryIssue || undefined) ??
+      (!client.imV2 ? '服务未启用提及，请重试连接或联系管理员' : undefined))
+  const fileIssue = muted
+    ? '禁言期间无法发送附件'
+    : (waiting ?? (!client.imV4 ? '服务未启用文件与原图，请重试连接或联系管理员' : undefined))
+  const picker = { media: draft, change, notice, enabled: !fileIssue, fileIssue }
   const add = useCallback(
-    async (file: File) => {
-      if (posting.current) return
-      const seq = ++processing.current
-      setBusy(true)
-      try {
-        const attachment = await optimize(file, compact)
-        if (seq === processing.current) change({ file: attachment, missing: false })
-      } catch (e) {
-        notice(errorText(e))
-      } finally {
-        if (seq === processing.current) setBusy(false)
-      }
+    (files: File[]) => {
+      const current = drafts.get(id)
+      if (!current || posting.current) return
+      addMedia({ media: current, change, notice, enabled: !fileIssue, fileIssue }, files, 'mixed')
     },
-    [change, compact, notice],
+    [drafts, id, change, notice, fileIssue],
   )
   useEffect(() => {
     if (drop) {
-      void add(drop)
+      add(Array.isArray(drop) ? drop : [drop])
       clearDrop()
     }
   }, [drop, add, clearDrop])
@@ -210,50 +251,82 @@ export function Composer({
     const paste = (e: ClipboardEvent) => {
       if (e.defaultPrevented || document.querySelector('dialog[open]') || e.target instanceof HTMLInputElement)
         return
-      const f = e.clipboardData?.files[0]
-      if (f) {
+      const files = Array.from(e.clipboardData?.files || [])
+      if (files.length) {
         e.preventDefault()
-        void add(f)
+        add(files)
       }
     }
     document.addEventListener('paste', paste)
-    return () => {
-      document.removeEventListener('paste', paste)
-      ++processing.current
-    }
+    return () => document.removeEventListener('paste', paste)
   }, [add])
   const caret = useRef<number | null>(null)
   useLayoutEffect(() => {
     if (caret.current === null) return
-    area.current?.setSelectionRange(caret.current, caret.current)
+    const el = area.current!
+    el.setSelectionRange(caret.current, caret.current)
+    if (emojis && caret.current === el.value.length) el.scrollTop = el.scrollHeight
     caret.current = null
-  }, [draft])
+  }, [draft, emojis])
   const insert = useCallback(
     (value: string, user?: User, range?: Trigger) => {
       const el = area.current!
       const current = drafts.get(id)!
       if (user && !client.imV2) return notice('当前服务暂不支持提及')
-      const result = replaceText(
-        current,
-        range?.start ?? el.selectionStart,
-        range?.end ?? el.selectionEnd,
-        value,
-        user,
-      )
+      const [left, right] = user ? [el.selectionStart, el.selectionEnd] : emojiRange.current
+      const result = replaceText(current, range?.start ?? left, range?.end ?? right, value, user)
       if ((result.next.mentions?.length ?? 0) > 20) return notice('每条消息最多提及 20 次')
       caret.current = result.caret
       change(result.next)
-      focus()
+      signal(result.next.text)
+      if (user) {
+        setEmojis(false)
+        focus()
+      } else {
+        emojiRange.current = [result.caret, result.caret]
+      }
       setTrigger(undefined)
-      if (user) setEmojis(false)
     },
-    [change, drafts, id, client, notice],
+    [change, drafts, id, client, notice, signal],
+  )
+  // The four entry points all resolve identity in the current room, never by nickname.
+  const queryVersion = useRef(0)
+  useLayoutEffect(
+    () => () => {
+      ++queryVersion.current
+    },
+    [id, chat.handshake, chat.revision, mentionIssue],
+  )
+  const requestMention = useCallback(
+    async (userId: number, range?: Trigger) => {
+      const el = area.current
+      if (!el || !mounted.current) return
+      if (mentionIssue) return notice(mentionIssue)
+      if (!Number.isSafeInteger(userId) || userId <= 0) return notice('该用户目前不可见')
+      if (userId === chat.me.id) return notice('不能提及自己')
+      const seq = ++queryVersion.current
+      const prior = drafts.get(id)
+      const at = range ?? { start: el.selectionStart, end: el.selectionEnd, query: '' }
+      const valid = () => mounted.current && queryVersion.current === seq && drafts.get(id) === prior
+      try {
+        const user = await client.lookup(id, userId)
+        if (!valid()) return
+        if (!user || user.id !== userId) return notice('该用户目前不可见')
+        insert('@' + user.name + ' ', user, at)
+      } catch (e) {
+        if (valid()) {
+          chat.directoryError(e)
+          notice(errorText(e))
+        }
+      }
+    },
+    [chat.directoryError, mentionIssue, client, chat.me.id, drafts, id, insert, notice],
   )
   useLayoutEffect(() => {
     if (!mention) return
-    insert('@' + mention.name + ' ', mention)
+    void requestMention(mention.id)
     clearMention?.()
-  }, [mention, clearMention, insert])
+  }, [mention, clearMention, requestMention])
   function sendSticker(item: Sticker | string) {
     if (muted || !client.imV3) {
       notice(muted ? '禁言期间无法发送表情' : '当前服务暂不支持贴纸')
@@ -262,15 +335,20 @@ export function Composer({
     const replyTo = drafts.get(id)?.replyTo
     const data = typeof item === 'string' ? { officialSticker: item } : { stickerId: item.id, sticker: item }
     const accepted = sent({ clientId: uuid(), text: '', replyTo, ...data })
+    if (accepted) signal('')
     if (accepted && replyTo) change({ replyTo: undefined })
     return accepted
   }
   function sendVoice(file: File, duration: number) {
-    if (muted || !client.imV2) {
-      notice(muted ? '禁言期间无法发送语音' : '当前服务暂不支持语音')
+    if (muted || !client.imV2 || status !== 'up' || !mounted.current) {
+      notice(muted ? '禁言期间无法发送语音' : status !== 'up' ? '连接后才能录音' : '当前服务暂不支持语音')
       return false
     }
-    const current = drafts.get(id)!
+    const current = drafts.get(id)
+    if (!current) {
+      notice('会话已变更，语音未发送。请重新打开会话')
+      return false
+    }
     const { replyTo, mentions, text } = current
     // A reply addressed using “@ 对方” may accompany a voice message. Keep
     // unrelated text and photo drafts private until their own send action.
@@ -279,7 +357,7 @@ export function Composer({
       author &&
       mentions?.length === 1 &&
       author.userId === replyTo?.user.id &&
-      !current.file &&
+      !hasMedia(current) &&
       !current.missing &&
       text.trim() === text.slice(author.start, author.end)
     const accepted = sent({
@@ -289,19 +367,39 @@ export function Composer({
       voice: { file, duration, mime: file.type },
       replyTo,
     })
+    if (accepted) signal('')
     if (accepted && addressed) storeDraft({ text: '' })
     else if (accepted && replyTo) change({ replyTo: undefined })
     return accepted
   }
   function send() {
-    if (!ready || posting.current || drafts.get(id) !== draft) return
+    if (!ready || posting.current) return
+    if (drafts.get(id) !== draft) {
+      notice('会话已刷新，消息未发送。请检查草稿后重试')
+      return
+    }
     if (size > 2000) return notice('每条消息最多 2,000 字')
     posting.current = true
     try {
       const leading = draft.text.length - draft.text.trimStart().length
       const mentions = draft.mentions?.map((m) => ({ ...m, start: m.start - leading, end: m.end - leading }))
-      if (mentions?.length && !client.imV2) return notice('当前服务暂不支持提及，请移除标签后再发')
-      if (!sent({ ...draft, clientId: draft.clientId || uuid(), text: draft.text.trim(), mentions })) return
+      if (mentions?.length && mentionIssue) return notice(mentionIssue)
+      const first = {
+        clientId: draft.clientId || uuid(),
+        text: draft.text.trim(),
+        mentions,
+        replyTo: draft.replyTo,
+      }
+      if (draft.attachments?.length) {
+        if (fileIssue && (draft.original || draft.attachments.some((item) => !item.photo)))
+          return notice(fileIssue)
+        const posts = draft.attachments.map(({ file, photo }, i) => ({
+          ...(i === 0 ? first : { clientId: uuid(), text: '' }),
+          ...(photo ? { source: { file, original: !!draft.original, compact } } : { document: file }),
+        }))
+        if (!sendBatch(posts)) return
+      } else if (!sent(first)) return
+      signal('')
       setTrigger(undefined)
       storeDraft({ text: '' })
       setEmojis(false)
@@ -310,23 +408,119 @@ export function Composer({
       posting.current = false
     }
   }
+  const [hover, mark] = useState<'member' | 'quote'>()
+  function target(e: React.DragEvent) {
+    const types = e.dataTransfer.types
+    return types.includes('application/x-ducky-user')
+      ? 'member'
+      : types.includes('application/x-ducky-message')
+        ? 'quote'
+        : undefined
+  }
+  async function accept(e: React.DragEvent) {
+    const role = target(e)
+    if (!role) return
+    e.preventDefault()
+    e.stopPropagation()
+    mark(undefined)
+    const item = Number(
+      e.dataTransfer.getData(role === 'member' ? 'application/x-ducky-user' : 'application/x-ducky-message'),
+    )
+    if (!Number.isSafeInteger(item) || item <= 0) return
+    const current = drafts.get(id)
+    const valid = () => mounted.current && drafts.get(id) === current
+    try {
+      if (role === 'member') {
+        const point = offsetAt(area.current!, e.clientX, e.clientY)
+        // Dropping inside an existing tag must not replace the person already mentioned.
+        const offset = current?.mentions?.find((m) => m.start < point && point < m.end)?.end ?? point
+        void requestMention(item, { start: offset, end: offset, query: '' })
+      } else {
+        const page = await client.history(id, { ids: String(item) })
+        if (!valid()) return
+        const message = page.messages.find((m) => m.id === item && m.roomId === id && !m.recalled)
+        if (!message) return notice('这条消息已无法引用')
+        if (onQuote) onQuote(message)
+        else {
+          change({ replyTo: quote(message) })
+          focus()
+        }
+      }
+    } catch (error) {
+      if (valid()) notice(errorText(error))
+    }
+  }
+  useEffect(() => {
+    if (!hover) return
+    const reset = () => mark(undefined)
+    window.addEventListener('dragend', reset)
+    window.addEventListener('blur', reset)
+    return () => {
+      window.removeEventListener('dragend', reset)
+      window.removeEventListener('blur', reset)
+    }
+  }, [hover])
   return (
-    <div className="composer-wrap">
+    <div
+      className="composer-wrap"
+      onDragOver={(e) => {
+        const role = target(e)
+        if (!role) return
+        e.preventDefault()
+        e.stopPropagation()
+        if (
+          role === 'member' &&
+          (mentionIssue || e.dataTransfer.types.includes('application/x-ducky-user-' + chat.me.id))
+        ) {
+          e.dataTransfer.dropEffect = 'none'
+          mark(undefined)
+          return
+        }
+        e.dataTransfer.dropEffect = 'copy'
+        mark(role)
+      }}
+      onDragLeave={(e) => {
+        if (!e.currentTarget.contains(e.relatedTarget as Node)) mark(undefined)
+      }}
+      onDrop={accept}
+    >
+      {hover && !(hover === 'member' && mentionIssue) && (
+        <div className="composer-drop-hint">{hover === 'member' ? '松开提及成员' : '松开引用消息'}</div>
+      )}
       {status === 'down' && (
         <button
           className="connection"
           onClick={() => {
             link.current?.retry()
-            void chat.refresh()
           }}
         >
           <WifiOff size={15} />
           连接已断开，正在重连 · 点击重试
         </button>
       )}
+      {status === 'up' && chat.directoryIssue && (
+        <div className="send-status" role="status">
+          {chat.directoryIssue}
+          <button type="button" className="text-btn" onClick={() => link.current?.retry()}>
+            重新连接
+          </button>
+        </div>
+      )}
+      {status === 'up' && (!client.imV2 || !client.imV4) && (
+        <div className="send-status" role="status">
+          {!client.imV2 && !client.imV4
+            ? '服务未启用语音、提及、文件与原图'
+            : !client.imV2
+              ? '服务未启用语音与提及'
+              : '服务未启用文件与原图'}
+          <button type="button" className="text-btn" onClick={() => link.current?.retry()}>
+            重新连接
+          </button>
+        </div>
+      )}
       {muted && (
         <p className="send-status" role="status">
-          已禁言至 {day(until)} {time(until)}，仍可浏览广场
+          已禁言至 {day(until)} {time(until)}，仍可浏览当前会话
         </p>
       )}
       {draft.missing && (
@@ -345,21 +539,25 @@ export function Composer({
           query={trigger.query}
           area={area}
           close={() => setTrigger(undefined)}
-          choose={(user) => insert('@' + user.name + ' ', user, trigger)}
+          issue={mentionIssue}
+          choose={(user) => void requestMention(user.id, trigger)}
         />
       )}
       <div className="composer">
+        {control}
         {draft.replyTo && (
           <div className="quote-draft">
             <span>
               <b>{(chat.profiles.get(draft.replyTo.user.id) || draft.replyTo.user).name}</b>
-              {draft.replyTo.officialSticker || draft.replyTo.stickerId
-                ? '[表情] '
-                : draft.replyTo.hasVoice
-                  ? '[语音] '
-                  : draft.replyTo.hasImage
-                    ? '[图片] '
-                    : ''}
+              {draft.replyTo.fileName
+                ? draft.replyTo.fileName + ' '
+                : draft.replyTo.officialSticker || draft.replyTo.stickerId
+                  ? '[表情] '
+                  : draft.replyTo.hasVoice
+                    ? '[语音] '
+                    : draft.replyTo.hasImage
+                      ? '[图片] '
+                      : ''}
               {draft.replyTo.text}
             </span>
             {draft.replyTo.user.id !== chat.me.id &&
@@ -370,7 +568,7 @@ export function Composer({
                   className="mention-author"
                   onClick={() => {
                     const user = chat.profiles.get(draft.replyTo!.user.id) || draft.replyTo!.user
-                    insert('@' + user.name + ' ', user)
+                    void requestMention(user.id)
                   }}
                 >
                   @ 对方
@@ -381,56 +579,56 @@ export function Composer({
             </IconButton>
           </div>
         )}
-        {(busy || draft.file) && (
-          <div className="attachment">
-            {busy ? (
-              <span>正在优化图片…</span>
-            ) : (
-              <>
-                {photo && <img src={photo} alt="待发送图片" />}
-                <span>
-                  {draft.file!.info.width} × {draft.file!.info.height}
-                  <small>{bytes(draft.file!.info.bytes)}</small>
-                </span>
-                <IconButton label="移除图片" onClick={() => change({ file: undefined })}>
-                  <X size={17} />
-                </IconButton>
-              </>
-            )}
-          </div>
-        )}
-        <div className="compose-row">
-          <input
-            hidden
-            type="file"
-            accept="image/jpeg,image/png,image/webp,image/heic,image/heif,image/avif"
-            ref={input}
-            aria-label="选取图片"
-            onChange={(e) => {
-              const f = e.target.files?.[0]
-              if (f) void add(f)
-              e.target.value = ''
+        <MediaTray {...picker} compact={compact} />
+        <div
+          className={emojis ? 'compose-row picker-open' : 'compose-row'}
+          data-has-content={!!draft.text.trim() || hasMedia(draft)}
+        >
+          <MediaPicker {...picker} openVoice={() => voiceEntry.current?.()} />
+          <div
+            onDrop={(e) => {
+              if (e.dataTransfer.types.includes('application/x-ducky-message')) {
+                e.preventDefault()
+                e.stopPropagation()
+                mark(undefined)
+              }
             }}
-          />
-          <IconButton
-            label="发送图片"
-            className="add-picture"
-            disabled={busy}
-            onClick={() => input.current?.click()}
+            className="emoji-tool"
+            ref={tool}
+            onDragEnter={(e) => {
+              if (emojis || !client.imV3 || !e.dataTransfer.types.includes('application/x-ducky-message'))
+                return
+              setMine(true)
+              setEmojis(true)
+              mark(undefined)
+            }}
+            onDragOver={(e) => {
+              if (e.dataTransfer.types.includes('application/x-ducky-message')) {
+                e.preventDefault()
+                e.stopPropagation()
+              }
+            }}
           >
-            <ImagePlus />
-          </IconButton>
-          <div className="emoji-tool" ref={tool}>
-            <IconButton label="表情" aria-expanded={emojis} onClick={() => setEmojis(!emojis)}>
+            <IconButton label="表情" aria-expanded={emojis} onClick={toggleEmoji}>
               <Smile />
             </IconButton>
-            {emojis && <StickerPanel chat={chat} insert={insert} send={sendSticker} />}
+            {emojis && <StickerPanel initialMine={mine} chat={chat} insert={insert} send={sendSticker} />}
           </div>
           <VoiceRecorder
-            key={id}
+            entry={voiceEntry}
+            key={client.key + ':' + id}
+            scope={client.key + ':' + id}
             onSend={sendVoice}
             notify={notice}
-            disabledReason={muted ? '禁言期间无法发送语音' : !client.imV2 ? '当前服务暂不支持语音' : undefined}
+            disabledReason={
+              muted
+                ? '禁言期间无法发送语音'
+                : status !== 'up'
+                  ? '连接后才能录音'
+                  : !client.imV2
+                    ? '服务未启用语音，请重试连接或联系管理员'
+                    : undefined
+            }
           />
           <span className="separator" />
           <div className="compose-entry">
@@ -438,7 +636,14 @@ export function Composer({
             <textarea
               rows={1}
               ref={area}
-              placeholder={draft.file ? '给照片写点什么…' : '发消息…'}
+              inputMode={emojis ? 'none' : 'text'}
+              placeholder={
+                draft.attachments?.some((item) => !item.photo)
+                  ? '添加文件说明…'
+                  : hasMedia(draft)
+                    ? '给照片写点什么…'
+                    : '发消息…'
+              }
               aria-label="消息内容"
               value={draft.text}
               aria-autocomplete="list"
@@ -462,10 +667,7 @@ export function Composer({
                 if (result.caret !== selectionStart) caret.current = result.caret
                 change(result.next)
                 setTrigger(isComposing.current ? undefined : triggerAt(result.next, result.caret))
-                if (!compact && !muted && e.target.value.trim() && Date.now() - typing.current > 3000) {
-                  typing.current = Date.now()
-                  link.current?.typing(id)
-                }
+                signal(result.next.text)
               }}
               onKeyDown={(e) => {
                 if (

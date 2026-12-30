@@ -24,6 +24,7 @@ internal sealed partial class DuckyTwisterForm
     private int badge = -1;
     private bool darkBar;
     private ITaskbarList3? taskbar;
+    private bool taskbarReady, overlayUnavailable, updatingOverlay, resetOverlay;
 
     [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
     private struct Notice
@@ -61,9 +62,25 @@ internal sealed partial class DuckyTwisterForm
 
     private bool TrayMessageReceived(ref Message m)
     {
-        if (preferenceFile == null || quitting) return false;
-        if (m.Msg == TaskbarCreated) { trayVisible = false; RefreshTray(); return false; }
-        if (m.Msg == TaskbarButtonCreated) { UpdateOverlay(); return false; }
+        if (quitting) return false;
+        // Explorer can announce the button before the WebView initializes desktop preferences.
+        if (TaskbarCreated != 0 && m.Msg == TaskbarCreated)
+        {
+            taskbarReady = overlayUnavailable = false;
+            // COM calls can pump messages. Do not release an interface while it is in use.
+            if (updatingOverlay) resetOverlay = true;
+            else ReleaseTaskbar();
+            trayVisible = false;
+            RefreshTray();
+            return false;
+        }
+        if (TaskbarButtonCreated != 0 && m.Msg == TaskbarButtonCreated)
+        {
+            taskbarReady = true;
+            UpdateOverlay();
+            return false;
+        }
+        if (preferenceFile == null) return false;
         if (m.Msg == 0x1a || m.Msg == 0x31a) { RefreshTray(); return false; }
         if (m.Msg == 0x0312 && m.WParam.ToInt32() == HotkeyId && bossKey)
         {
@@ -149,8 +166,9 @@ internal sealed partial class DuckyTwisterForm
         trayVisible = false;
         avatarIcon?.Dispose();
         trayIcon?.Dispose();
-        if (taskbar != null) Marshal.ReleaseComObject(taskbar);
-        taskbar = null;
+        taskbarReady = false;
+        if (updatingOverlay) resetOverlay = true;
+        else ReleaseTaskbar();
     }
 
     private static Icon? Avatar(string url)
@@ -209,29 +227,85 @@ internal sealed partial class DuckyTwisterForm
         }
     }
 
+    // The taskbar overlay is optional. Keep the tray, window and WebView independent of shell COM.
+    private static void ReleaseShellObject(object? value)
+    {
+        if (value == null) return;
+        try { Marshal.ReleaseComObject(value); }
+        catch (Exception) { /* A disconnected Explorer may already have invalidated the RCW. */ }
+    }
+
+    private void ReleaseTaskbar()
+    {
+        var previous = taskbar;
+        taskbar = null;
+        ReleaseShellObject(previous);
+    }
+
     private void UpdateOverlay()
     {
-        if (!ShowInTaskbar || quietTest || !IsHandleCreated || !Visible) return;
+        if (!taskbarReady || overlayUnavailable || updatingOverlay || quietTest || quitting ||
+            badge < 0 || !ShowInTaskbar || !IsHandleCreated || !Visible) return;
+        updatingOverlay = true;
+        object? pending = null;
         try
         {
             if (taskbar == null)
             {
                 var type = Type.GetTypeFromCLSID(new Guid("56FDF344-FD6D-11D0-958A-006097C9A090"), true);
-                taskbar = (ITaskbarList3)Activator.CreateInstance(type);
-                taskbar.HrInit();
+                pending = Activator.CreateInstance(type);
+                var created = (ITaskbarList3)pending;
+                if (created.HrInit() < 0) { overlayUnavailable = true; return; }
+                if (!taskbarReady || resetOverlay || quitting) return;
+                taskbar = created;
+                pending = null;
             }
-            taskbar.SetOverlayIcon(Handle, badge > 0 ? trayIcon!.Handle : IntPtr.Zero, words[8] + " " + badge);
+            var icon = badge > 0 ? trayIcon?.Handle ?? IntPtr.Zero : IntPtr.Zero;
+            if (taskbar.SetOverlayIcon(Handle, icon, words[8] + " " + badge) < 0)
+                overlayUnavailable = true;
         }
-        catch (COMException) { taskbar = null; }
+        catch (Exception)
+        {
+            // QueryInterface can surface E_NOINTERFACE as InvalidCastException. Do not retry on every unread change.
+            overlayUnavailable = true;
+        }
+        finally
+        {
+            ReleaseShellObject(pending);
+            if (overlayUnavailable || resetOverlay) ReleaseTaskbar();
+            updatingOverlay = false;
+            if (resetOverlay)
+            {
+                resetOverlay = overlayUnavailable = false;
+                if (taskbarReady && !quitting && IsHandleCreated)
+                {
+                    try { BeginInvoke((Action)UpdateOverlay); }
+                    catch (InvalidOperationException) { /* The window closed during the restart. */ }
+                }
+            }
+        }
     }
 
-    [ComImport, Guid("EA1AFB91-9E28-4B86-90E9-9E9F8A5EEA84"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+    // ShObjIdl_core.h: include inherited ITaskbarList and ITaskbarList2 slots.
+    // IUnknown occupies slots 0–2, HrInit is 3 and SetOverlayIcon is 18.
+    [ComImport, Guid("EA1AFB91-9E28-4B86-90E9-9E9F8A5EEFAF"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
     private interface ITaskbarList3
     {
-        void HrInit();
-        void AddTab(); void DeleteTab(); void ActivateTab(); void SetActiveAlt(); void MarkFullscreenWindow();
-        void SetProgressValue(); void SetProgressState(); void RegisterTab(); void UnregisterTab();
-        void SetTabOrder(); void SetTabActive(); void ThumbBarAddButtons(); void ThumbBarUpdateButtons(); void ThumbBarSetImageList();
-        void SetOverlayIcon(IntPtr window, IntPtr icon, [MarshalAs(UnmanagedType.LPWStr)] string description);
+        [PreserveSig] int HrInit();
+        [PreserveSig] int AddTab(IntPtr window);
+        [PreserveSig] int DeleteTab(IntPtr window);
+        [PreserveSig] int ActivateTab(IntPtr window);
+        [PreserveSig] int SetActiveAlt(IntPtr window);
+        [PreserveSig] int MarkFullscreenWindow(IntPtr window, [MarshalAs(UnmanagedType.Bool)] bool fullscreen);
+        [PreserveSig] int SetProgressValue(IntPtr window, ulong completed, ulong total);
+        [PreserveSig] int SetProgressState(IntPtr window, uint flags);
+        [PreserveSig] int RegisterTab(IntPtr tab, IntPtr parent);
+        [PreserveSig] int UnregisterTab(IntPtr tab);
+        [PreserveSig] int SetTabOrder(IntPtr tab, IntPtr before);
+        [PreserveSig] int SetTabActive(IntPtr tab, IntPtr parent, uint reserved);
+        [PreserveSig] int ThumbBarAddButtons(IntPtr window, uint count, IntPtr buttons);
+        [PreserveSig] int ThumbBarUpdateButtons(IntPtr window, uint count, IntPtr buttons);
+        [PreserveSig] int ThumbBarSetImageList(IntPtr window, IntPtr images);
+        [PreserveSig] int SetOverlayIcon(IntPtr window, IntPtr icon, [MarshalAs(UnmanagedType.LPWStr)] string description);
     }
 }

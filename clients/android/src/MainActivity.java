@@ -1,6 +1,10 @@
 package com.duckytwister.chat.preview;
 
 import android.Manifest;
+import android.provider.MediaStore;
+import java.io.File;
+import java.io.InputStream;
+import java.io.IOException;
 import android.content.pm.PackageManager;
 import android.os.SystemClock;
 import android.view.KeyEvent;
@@ -56,7 +60,9 @@ public final class MainActivity extends Activity {
     private WebMessagePort audioState;
     private Boolean lastMuted;
     private ValueCallback<Uri[]> picker;
-    private boolean multiple;
+    private boolean multiple, imagesOnly, systemPhotos;
+    private File capture;
+    private NativeFiles files;
     private boolean resumed;
     private boolean handlingBack;
     private OnBackInvokedDispatcher backDispatcher;
@@ -148,18 +154,41 @@ public final class MainActivity extends Activity {
                 }
                 multiple = params.getMode() == FileChooserParams.MODE_OPEN_MULTIPLE;
                 picker = callback;
-                // Require an openable stream. On some Android 15 system images the
-                // photo picker's synthetic URI resolves, but its descriptor cannot open.
-                Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT)
-                        .addCategory(Intent.CATEGORY_OPENABLE)
-                        .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-                        .putExtra(Intent.EXTRA_ALLOW_MULTIPLE, multiple);
-                try {
-                    startActivityForResult(intent.setType("image/*"), PICK_IMAGE);
-                } catch (ActivityNotFoundException | SecurityException e) {
-                    finishPicking(null);
-                    Toast.makeText(MainActivity.this, R.string.picker_unavailable, Toast.LENGTH_SHORT).show();
+                imagesOnly = false;
+                for (String mime : params.getAcceptTypes()) if (mime != null && mime.startsWith("image/")) imagesOnly = true;
+                systemPhotos = false;
+                capture = null;
+                if (imagesOnly && params.isCaptureEnabled()) {
+                    try {
+                        capture = TransferProvider.allocate(MainActivity.this, false);
+                        Uri destination = TransferProvider.uri(capture);
+                        Intent camera = new Intent(MediaStore.ACTION_IMAGE_CAPTURE)
+                                .putExtra(MediaStore.EXTRA_OUTPUT, destination);
+                        camera.setClipData(ClipData.newRawUri("photo", destination));
+                        camera.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_GRANT_WRITE_URI_PERMISSION);
+                        startActivityForResult(camera, PICK_IMAGE);
+                        return true;
+                    } catch (IOException | ActivityNotFoundException | SecurityException e) {
+                        if (capture != null) capture.delete();
+                        capture = null;
+                        finishPicking(null);
+                        Toast.makeText(MainActivity.this, R.string.camera_unavailable, Toast.LENGTH_SHORT).show();
+                        return true;
+                    }
                 }
+                if (imagesOnly) {
+                    Intent photos = new Intent(MediaStore.ACTION_PICK_IMAGES).setType("image/*");
+                    if (multiple) {
+                        photos.putExtra(MediaStore.EXTRA_PICK_IMAGES_MAX, 9);
+                        if (Build.VERSION.SDK_INT >= 35) photos.putExtra(MediaStore.EXTRA_PICK_IMAGES_IN_ORDER, true);
+                    }
+                    try {
+                        startActivityForResult(photos, PICK_IMAGE);
+                        systemPhotos = true;
+                        return true;
+                    } catch (ActivityNotFoundException | SecurityException | IllegalArgumentException ignored) { }
+                }
+                openDocuments();
                 return true;
             }
 
@@ -207,6 +236,8 @@ public final class MainActivity extends Activity {
             backCallback = this::dispatchBack;
             backDispatcher.registerOnBackInvokedCallback(OnBackInvokedDispatcher.PRIORITY_DEFAULT, backCallback);
         }
+        TransferProvider.clean(this);
+        files = new NativeFiles(this, web);
         web.loadUrl("https://localhost/index.html?native=android");
     }
 
@@ -252,6 +283,7 @@ public final class MainActivity extends Activity {
         web.postWebMessage(new WebMessage("duckytwister-appearance", new WebMessagePort[]{ports[1]}),
                 Uri.parse("https://localhost"));
         connectAudioState();
+        files.connect();
     }
 
     private void connectAudioState() {
@@ -411,26 +443,71 @@ public final class MainActivity extends Activity {
 
     @Override protected void onActivityResult(int code, int result, Intent data) {
         super.onActivityResult(code, result, data);
+        if (files != null && files.activityResult(code, result, data)) return;
         if (code != PICK_IMAGE || picker == null) return;
-        List<Uri> images = new ArrayList<>();
-        if (result == RESULT_OK && data != null) {
-            ClipData items = data.getClipData();
-            if (multiple && items != null) {
-                for (int i = 0; i < items.getItemCount(); i++) {
-                    acceptImage(images, items.getItemAt(i).getUri());
-                }
-            } else {
-                acceptImage(images, data.getData());
-            }
+        if (capture != null) {
+            File photo = capture;
+            capture = null;
+            Uri uri = TransferProvider.uri(photo);
+            revokeUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_GRANT_WRITE_URI_PERMISSION);
+            if (result == RESULT_OK && photo.length() > 0) finishPicking(new Uri[]{uri});
+            else { photo.delete(); finishPicking(null); }
+            return;
         }
-        finishPicking(images.isEmpty() ? null : images.toArray(new Uri[0]));
+        if (result != RESULT_OK || data == null) { finishPicking(null); return; }
+        List<Uri> selected = new ArrayList<>();
+        ClipData items = data.getClipData();
+        if (multiple && items != null) {
+            for (int i = 0; i < Math.min(9, items.getItemCount()); i++) selected.add(items.getItemAt(i).getUri());
+        } else selected.add(data.getData());
+        // Cloud-backed providers can take seconds to open. Never block the Activity thread.
+        new Thread(() -> {
+            List<Uri> valid = new ArrayList<>();
+            for (Uri uri : selected) {
+                if (uri == null || !"content".equals(uri.getScheme()) || TransferProvider.AUTHORITY.equals(uri.getAuthority())) continue;
+                try (InputStream stream = getContentResolver().openInputStream(uri)) {
+                    String type = getContentResolver().getType(uri);
+                    if (stream != null && (!imagesOnly || (type != null && type.startsWith("image/") && stream.read() >= 0)))
+                        valid.add(uri);
+                } catch (IOException | RuntimeException ignored) { }
+            }
+            runOnUiThread(() -> {
+                if (isDestroyed() || picker == null) return;
+                if (valid.size() != selected.size()) {
+                    Toast.makeText(this, R.string.unreadable_selection, Toast.LENGTH_SHORT).show();
+                    if (systemPhotos) { openDocuments(); return; }
+                    finishPicking(null);
+                } else finishPicking(valid.toArray(new Uri[0]));
+            });
+        }, "DuckyPicker").start();
+    }
+
+    private void openDocuments() {
+        systemPhotos = false;
+        Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE)
+                .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                .putExtra(Intent.EXTRA_ALLOW_MULTIPLE, multiple).setType(imagesOnly ? "image/*" : "*/*");
+        try { startActivityForResult(intent, PICK_IMAGE); }
+        catch (ActivityNotFoundException | SecurityException e) {
+            finishPicking(null);
+            Toast.makeText(this, R.string.picker_unavailable, Toast.LENGTH_SHORT).show();
+        }
+    }
+
+    @Override public void onWindowFocusChanged(boolean focused) {
+        super.onWindowFocusChanged(focused);
+        if (focused && resumed && files != null) files.resumeUpdate();
     }
 
     @Override protected void onResume() {
         super.onResume();
         resumed = true;
         if (web != null) web.onResume();
+        if (files != null && hasWindowFocus()) files.resumeUpdate();
         if (!awaitingPermission) finishMicrophone(true);
+        if (web != null && isTrustedEntry(web)
+                && checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED)
+            web.evaluateJavascript("window.dispatchEvent(new Event('duckytwister-microphone-granted'))", null);
         audioHandler.removeCallbacks(refreshAudioState);
         syncAudioState();
         audioHandler.postDelayed(refreshAudioState, AUDIO_POLL_MS);
@@ -441,18 +518,10 @@ public final class MainActivity extends Activity {
         gestureDeadline = 0;
         audioHandler.removeCallbacks(refreshAudioState);
         syncAudioState();
+        if (web != null && !awaitingPermission && isTrustedEntry(web))
+            web.evaluateJavascript("window.dispatchEvent(new Event('duckytwister-pause'))", null);
         if (web != null) web.onPause();
         super.onPause();
-    }
-
-    private void acceptImage(List<Uri> images, Uri uri) {
-        if (uri == null || !"content".equals(uri.getScheme())) return;
-        try {
-            String type = getContentResolver().getType(uri);
-            if (type != null && type.toLowerCase(Locale.ROOT).startsWith("image/")) images.add(uri);
-        } catch (SecurityException ignored) {
-            // The provider may revoke a temporary grant before returning the result.
-        }
     }
 
     private void finishPicking(Uri[] uris) {
@@ -462,6 +531,7 @@ public final class MainActivity extends Activity {
     }
 
     @Override protected void onDestroy() {
+        if (files != null) files.close();
         audioHandler.removeCallbacks(refreshAudioState);
         if (backDispatcher != null && backCallback != null) {
             backDispatcher.unregisterOnBackInvokedCallback(backCallback);

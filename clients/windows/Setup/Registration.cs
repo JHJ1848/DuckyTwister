@@ -83,7 +83,7 @@ internal sealed class Registration
         entry.SetValue("InstallLocation", root);
         entry.SetValue("DisplayName", label);
         entry.SetValue("DisplayIcon", "\"" + Path.Combine(root, Exe) + "\"");
-        entry.SetValue("DisplayVersion", "0.4.0");
+        entry.SetValue("DisplayVersion", "0.6.0");
         entry.SetValue("Publisher", "DuckyTwister");
         entry.SetValue("UninstallString", command);
         entry.SetValue("QuietUninstallString", command + " /S");

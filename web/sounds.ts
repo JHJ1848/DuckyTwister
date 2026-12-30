@@ -7,9 +7,14 @@ type Cue = 'incoming' | 'mention' | 'sent' | 'tap' | 'recalled' | 'hover' | 'pre
 let context: AudioContext | undefined
 let lastAlert = -Infinity
 let lastMention = -Infinity
+const playingEffects = new Set<OscillatorNode>()
 let recording = false
 export function setRecording(active: boolean) {
   recording = active
+  if (active) {
+    for (const effect of playingEffects) effect.disconnect()
+    playingEffects.clear()
+  }
 }
 let nativeMuted = false
 if (
@@ -68,9 +73,11 @@ export function play(cue: Cue) {
     volume.gain.linearRampToValueAtTime(gain, at + 0.004)
     volume.gain.exponentialRampToValueAtTime(0.00001, at + duration)
     source.connect(volume).connect(ctx.destination)
+    playingEffects.add(source)
     source.start(at)
     source.stop(at + duration + 0.002)
     source.onended = () => {
+      playingEffects.delete(source)
       source.disconnect()
       volume.disconnect()
     }
