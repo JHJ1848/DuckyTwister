@@ -1,37 +1,98 @@
 """Build a credential-free, platform-independent server distribution from an allowlist."""
 from hashlib import sha256
+import json
+import argparse
+import subprocess
+import tempfile
 from pathlib import Path
 from zipfile import ZIP_DEFLATED, ZipFile
 
 root = Path(__file__).resolve().parents[1]
+parser = argparse.ArgumentParser(description=__doc__)
+parser.add_argument('--docker', action='store_true', help='Also export the verified Linux x64 image into an offline deployment ZIP')
+args = parser.parse_args()
 artifacts = root / 'artifacts' / 'server'
 artifacts.mkdir(parents=True, exist_ok=True)
-out = artifacts / 'Ducky Twister-server-0.1.0.zip'
+version = json.loads((root / 'server/package.json').read_text(encoding='utf-8'))['version']
+out = artifacts / f'Ducky Twister-server-{version}.zip'
 include = {
-    'README.md': 'ops/README.md', 'Start-DuckyTwister.cmd': 'Start-DuckyTwister.cmd',
+    '查看验证码.cmd': '查看验证码.cmd', 'README.md': 'ops/README.md', 'docs/mail.md': 'docs/mail.md', 'Start-DuckyTwister.cmd': 'Start-DuckyTwister.cmd',
     'Dockerfile': 'Dockerfile', 'compose.yaml': 'compose.yaml', '.dockerignore': '.dockerignore',
+    'docs/recovery.md': 'docs/recovery.md',
 }
-for name in ['local.mjs', 'example.env', 'local.env.example', 'duckytwister.nginx.conf']:
+for name in ['docker-migrate.py', 'docker-migration.md', 'local.mjs', 'preview.mjs', 'inbox.mjs', 'recovery.mjs', 'simulate-mail.py', 'qq-mail-setup.pyw', 'mail.env.example', 'example.env', 'local.env.example', 'duckytwister.nginx.conf', 'duckytwister.service']:
     include['ops/' + name] = 'ops/' + name
-for name in ['app.js', 'auth.js', 'config.js', 'main.js', 'realtime.js', 'input.js', 'store.js', 'schema.sql',
-             'README.md', 'package.json', 'package-lock.json']:
+for name in ['app.js', 'auth.js', 'config.js', 'main.js', 'mailer.js', 'verification.js', 'realtime.js', 'input.js', 'store.js', 'voice.js', 'search.js', 'stickers.js', 'schema.sql',
+             'README.md', 'package.json', 'package-lock.json', 'moderation.js', 'metrics.js', 'updates.js', 'mail-template.json']:
     include['server/' + name] = 'server/' + name
-for file in (root / 'dist').rglob('*'):
-    if not file.is_file():
-        continue
-    if file.is_symlink() or file.suffix.lower() not in {'.js', '.css', '.png', '.webp', '.html', '.svg', '.webmanifest', '.txt'}:
-        raise ValueError(f'Unexpected build output: {file.name}')
-    rel = file.relative_to(root).as_posix()
-    include[rel] = rel
-if 'dist/index.html' not in include:
-    raise SystemExit('Build dist first.')
-prefix = 'Ducky Twister-server-0.1.0/'
+for label, folder, channel in [('dist', 'server-web', 'server'), ('local-web', 'local-web', 'preview')]:
+    directory = root / 'output' / folder
+    metadata = directory / 'build.json'
+    if (not all((directory / name).is_file() for name in ('index.html', 'build.json', 'THIRD-PARTY-NOTICES.txt'))
+            or json.loads(metadata.read_text(encoding='utf-8')) != {'version': version, 'channel': channel, 'origin': ''}):
+        raise SystemExit(f'Run npm run build:{folder.split("-")[0]} before preparing the server bundle.')
+    for file in directory.rglob('*'):
+        if not file.is_file():
+            continue
+        if file.is_symlink() or (file != directory / 'build.json' and file.suffix.lower() not in {'.js', '.css', '.png', '.webp', '.html', '.svg', '.ico', '.webmanifest', '.txt'}):
+            raise ValueError(f'Unexpected build output: {file.name}')
+        include[label + '/' + file.relative_to(directory).as_posix()] = file.relative_to(root).as_posix()
+prefix = out.stem + '/'
 with ZipFile(out, 'w', ZIP_DEFLATED, compresslevel=9) as z:
     for target, source in sorted(include.items()):
-        z.write(root / source, prefix + target)
+        path = root / source
+        if path.is_symlink() or not path.resolve().is_relative_to(root):
+            raise ValueError(f'Unexpected source: {source}')
+        z.write(path, prefix + target)
 with ZipFile(out) as z:
     assert z.testzip() is None
     assert sorted(z.namelist()) == sorted(prefix + name for name in include)
     for target, source in include.items():
         assert z.read(prefix + target) == (root / source).read_bytes()
-print(out, len(include), 'files, SHA256', sha256(out.read_bytes()).hexdigest())
+digest = sha256(out.read_bytes()).hexdigest()
+out.with_suffix('.zip.sha256').write_text(f'{digest}  {out.name}\n', encoding='utf-8', newline='\n')
+print(out, len(include), 'files, SHA256', digest)
+
+if args.docker:
+    tag = 'duckytwister-chat:' + version
+    def docker(*argv):
+        return subprocess.check_output(['docker', *argv], text=True).strip()
+
+    info = json.loads(docker('image', 'inspect', tag))[0]
+    if (info['Os'], info['Architecture']) != ('linux', 'amd64'):
+        raise ValueError('Expected the linux/amd64 deployment image')
+    # Bind the offline image to the exact runtime files being delivered.
+    runtime = {p: sha256((root / src).read_bytes()).hexdigest() for p, src in include.items()
+               if p.startswith('dist/') or p == 'ops/recovery.mjs' or
+               (p.startswith('server/') and not p.endswith('.md'))}
+    probe = """const fs=require('node:fs'), crypto=require('node:crypto')
+    for (const [file,digest] of Object.entries(JSON.parse(process.argv[1]))) {
+      if (crypto.createHash('sha256').update(fs.readFileSync('../'+file)).digest('hex')!==digest) process.exit(1)
+    }
+    """
+    docker('run','--rm','--network=none','--read-only','--entrypoint=node',info['Id'],
+           '-e',probe,json.dumps(runtime, separators=(',',':')))
+    name = f'Ducky Twister-Docker-{version}-linux-amd64'
+    target = artifacts / (name + '.zip')
+    with tempfile.TemporaryDirectory(dir=artifacts) as tmp:
+        archive = Path(tmp) / 'image.tar'
+        docker('image','save','--output',str(archive),tag)
+        if docker('image','inspect','--format','{{.Id}}',tag) != info['Id']:
+            raise ValueError('Image changed during export')
+        with ZipFile(target, 'w', ZIP_DEFLATED, compresslevel=2) as z:
+            z.write(archive, name+'/image.tar')
+            for item in ('compose.yaml','ops/example.env','ops/mail.env.example','ops/docker-migrate.py',
+                         'ops/docker-migration.md','ops/duckytwister.nginx.conf','ops/recovery.mjs',
+                         'server/package.json','docs/mail.md','docs/recovery.md'):
+                z.write(root / include[item], name+'/'+item)
+            z.write(root/'ops/docker-start.md',name+'/README.md')
+            z.writestr(name+'/image-id.txt',info['Id']+'\n')
+    with ZipFile(target) as z:
+        if z.testzip() is not None:
+            raise ValueError('Offline Docker archive failed CRC')
+    with target.open('rb') as f:
+        h = sha256()
+        for chunk in iter(lambda: f.read(1024 * 1024), b''):
+            h.update(chunk)
+    target.with_suffix('.zip.sha256').write_text(f'{h.hexdigest()}  {target.name}\n',encoding='utf-8')
+    print(target, target.stat().st_size, 'bytes, SHA256', h.hexdigest())

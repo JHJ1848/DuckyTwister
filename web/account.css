@@ -1,0 +1,288 @@
+.account-dialog {
+  width: min(540px, calc(100vw - 28px));
+}
+.account-body {
+  gap: 22px;
+  padding: 4px clamp(17px, 4vw, 26px) calc(22px + var(--bottom));
+}
+.account-intro {
+  display: flex;
+  align-items: center;
+  gap: 13px;
+  padding: 15px;
+  border: 1px solid var(--line);
+  border-radius: 17px;
+  background: linear-gradient(135deg, var(--selected), var(--input));
+}
+.account-mark {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 42px;
+  height: 42px;
+  color: var(--mint);
+  background: var(--panel);
+  border-radius: 14px;
+}
+.account-intro h3,
+.account-section h3 {
+  font-size: 15px;
+  font-weight: 650;
+  line-height: 1.45;
+}
+.account-intro p,
+.account-section-heading p {
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.65;
+  margin-top: 3px;
+}
+.account-section {
+  display: grid;
+  gap: 13px;
+  min-width: 0;
+}
+.account-section-heading {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  min-width: 0;
+}
+.account-section-heading > svg {
+  flex: none;
+  color: var(--muted);
+  margin-top: 3px;
+}
+.account-section-heading .icon-btn {
+  flex: none;
+  margin: -7px -7px 0 0;
+}
+.device-list {
+  list-style: none;
+  display: grid;
+  gap: 7px;
+  padding: 0;
+  margin: 0;
+}
+.device-item {
+  display: grid;
+  grid-template-columns: 36px minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+  padding: 11px;
+  background: var(--input);
+  border-radius: 14px;
+}
+.device-icon {
+  display: grid;
+  place-items: center;
+  width: 34px;
+  height: 34px;
+  color: var(--muted);
+  background: var(--panel);
+  border-radius: 11px;
+}
+.device-copy {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+}
+.device-name-line {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+}
+.device-name-line b {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 13px;
+  font-weight: 600;
+}
+.device-copy small {
+  color: var(--muted);
+  font-size: 11px;
+  line-height: 1.5;
+  font-variant-numeric: tabular-nums;
+}
+.device-current,
+.device-kept {
+  flex: none;
+  color: var(--mint);
+  font-size: 11px;
+}
+.account-link-danger {
+  min-width: 42px;
+  min-height: 40px;
+  padding: 0 8px;
+  color: var(--red);
+  font-size: 13px;
+  border-radius: 10px;
+}
+.account-link-danger:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--red) 10%, transparent);
+}
+.account-loading,
+.account-empty {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 44px;
+  color: var(--muted);
+  font-size: 13px;
+}
+.account-inline-error {
+  display: grid;
+  gap: 5px;
+  color: var(--red);
+  font-size: 13px;
+  line-height: 1.6;
+  overflow-wrap: anywhere;
+}
+.account-inline-error .text-btn {
+  justify-self: start;
+  min-height: 38px;
+}
+.account-wide-action {
+  width: 100%;
+  min-height: 44px;
+}
+.account-confirm {
+  display: grid;
+  gap: 10px;
+  padding: 13px;
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  background: var(--input);
+}
+.account-confirm p {
+  color: var(--muted);
+  font-size: 13px;
+  line-height: 1.65;
+}
+.account-confirm > div {
+  display: flex;
+  justify-content: flex-end;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.account-confirm .primary {
+  min-height: 42px;
+  padding: 9px 12px;
+  font-size: 13px;
+}
+.account-form {
+  display: grid;
+  gap: 13px;
+  min-width: 0;
+}
+.account-form .field {
+  min-width: 0;
+}
+.account-form .password {
+  width: 100%;
+}
+.account-form .password input {
+  min-width: 0;
+  width: 100%;
+  min-height: 46px;
+}
+.account-form > .error,
+.account-form > .account-success {
+  margin: -2px 0;
+  line-height: 1.6;
+  overflow-wrap: anywhere;
+}
+.account-success {
+  color: var(--mint);
+  font-size: 13px;
+}
+.account-section + .account-section {
+  border-top: 1px solid var(--line);
+  padding-top: 19px;
+}
+.account-delete > .account-section-heading > svg {
+  color: var(--red);
+}
+.account-delete-start {
+  justify-self: start;
+  min-height: 42px;
+  padding: 0 13px;
+  color: var(--red);
+  border: 1px solid color-mix(in srgb, var(--red) 34%, var(--line));
+  border-radius: 12px;
+  font-size: 13px;
+}
+.account-delete-start:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--red) 8%, transparent);
+}
+.account-impact {
+  display: grid;
+  gap: 7px;
+  padding: 13px;
+  border-left: 3px solid var(--red);
+  border-radius: 11px;
+  background: color-mix(in srgb, var(--red) 8%, var(--input));
+}
+.account-impact p {
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.7;
+}
+.account-acknowledge {
+  display: flex;
+  align-items: flex-start;
+  gap: 9px;
+  color: var(--text);
+  font-size: 13px;
+  line-height: 1.65;
+  cursor: pointer;
+}
+.account-acknowledge input {
+  accent-color: var(--mint);
+  flex: none;
+  width: 18px;
+  height: 18px;
+  margin: 2px 0 0;
+}
+.account-acknowledge input:focus-visible {
+  outline: 2px solid var(--mint);
+  outline-offset: 2px;
+}
+.account-cancel-delete {
+  min-height: 39px;
+}
+.account-body > .privacy-note {
+  margin-top: -5px;
+}
+@media (max-width: 430px) {
+  .account-dialog {
+    width: calc(100vw - 20px);
+    max-height: calc(var(--app-height) - 26px - var(--top) - var(--bottom));
+    border-radius: 20px;
+  }
+  .account-body {
+    gap: 19px;
+    padding-inline: 16px;
+  }
+  .device-item {
+    grid-template-columns: 31px minmax(0, 1fr) auto;
+    gap: 7px;
+    padding: 9px;
+  }
+  .device-icon {
+    width: 30px;
+    height: 30px;
+  }
+  .account-confirm > div {
+    justify-content: stretch;
+  }
+  .account-confirm > div > * {
+    flex: 1 1 auto;
+  }
+}

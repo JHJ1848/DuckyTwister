@@ -1,0 +1,144 @@
+html[data-native='windows'] .club-brand,
+html[data-native='windows'] .chat-header,
+.window-grip {
+  user-select: none;
+  -webkit-app-region: drag;
+  app-region: drag;
+}
+.window-grip {
+  position: fixed;
+  z-index: 12;
+  inset: 4px 136px auto 4px;
+  height: 32px;
+}
+html[data-native='windows'][data-mode='plaza'] .window-grip {
+  height: 12px;
+}
+html[data-native='windows'] .chat-header {
+  padding-right: 155px;
+}
+html[data-native='windows'][data-mode='plaza'] .window-controls {
+  top: 22px;
+  padding-left: 10px;
+  border-left: 1px solid var(--line);
+}
+html[data-native='windows'] .chat-heading,
+html[data-native='windows'] .head-tools,
+.window-controls,
+.window-controls button,
+.window-edge {
+  -webkit-app-region: no-drag;
+  app-region: no-drag;
+}
+.window-controls {
+  position: fixed;
+  z-index: 13;
+  top: 4px;
+  right: 5px;
+  display: flex;
+  gap: 2px;
+  color: var(--muted);
+}
+.window-controls button {
+  width: 39px;
+  height: 31px;
+  border-radius: 9px;
+  color: inherit;
+}
+.window-controls .lucide {
+  width: 16px;
+  height: 16px;
+  stroke-width: 1.7;
+}
+.window-controls .lucide-square,
+.window-controls .lucide-copy {
+  width: 13px;
+  height: 13px;
+}
+.window-controls button:hover {
+  background: var(--hover);
+  color: var(--strong);
+}
+.window-controls button.window-close:hover {
+  background: #202020;
+  color: white;
+}
+.window-controls button:active {
+  opacity: 0.7;
+}
+.window-edge {
+  position: fixed;
+  z-index: 14;
+  user-select: none;
+}
+.edge-n,
+.edge-s {
+  height: 4px;
+  left: 7px;
+  right: 7px;
+  cursor: ns-resize;
+}
+.edge-n {
+  top: 0;
+}
+.edge-s {
+  bottom: 0;
+}
+.edge-e,
+.edge-w {
+  width: 4px;
+  top: 7px;
+  bottom: 7px;
+  cursor: ew-resize;
+}
+.edge-e {
+  right: 0;
+}
+.edge-w {
+  left: 0;
+}
+.edge-ne,
+.edge-se,
+.edge-sw,
+.edge-nw {
+  width: 7px;
+  height: 7px;
+}
+.edge-ne {
+  top: 0;
+  right: 0;
+  cursor: nesw-resize;
+}
+.edge-sw {
+  bottom: 0;
+  left: 0;
+  cursor: nesw-resize;
+}
+.edge-nw {
+  top: 0;
+  left: 0;
+  cursor: nwse-resize;
+}
+.edge-se {
+  bottom: 0;
+  right: 0;
+  cursor: nwse-resize;
+}
+@media (max-width: 890px) {
+  html[data-native='windows'] .chat-header {
+    padding-right: 149px;
+  }
+  html[data-native='windows'] .chat-heading .typing {
+    display: none;
+  }
+}
+@media (max-width: 660px) {
+  html[data-native='windows'][data-mode='plaza'] .window-controls {
+    top: 4px;
+    border: 0;
+  }
+  html[data-native='windows'] .chat-header {
+    padding: 36px 12px 0 14px;
+    min-height: 92px;
+  }
+}

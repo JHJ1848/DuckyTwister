@@ -2,8 +2,13 @@
 !Dockerfile
 !dist
 !dist/**
+!output/server-web
+!output/server-web/**
 !server
 !server/package.json
 !server/package-lock.json
 !server/*.js
 !server/schema.sql
+!server/mail-template.json
+!ops
+!ops/recovery.mjs

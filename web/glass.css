@@ -1,0 +1,420 @@
+/* Plaza materials. The painted surfaces also work without backdrop filtering. */
+:where(.shell, body:has(.shell)) {
+  --bg: #ececec;
+  --rail: #ededed;
+  --side: #f2f2f2;
+  --header: #f5f5f5;
+  --line: #22222224;
+  --border: #4444444d;
+  --raised: #f9f9f9;
+  --input: #e8e8e8;
+  --panel: #f7f7f7;
+  --hover: #22222214;
+  --strong: #141414;
+  --text: #252525;
+  --muted: #4a4a4a;
+  --soft: #505050;
+  --faint: #616161;
+  --mint: #242424;
+  --deep: #383838;
+  --on-mint: #fff;
+  --selected: #dedede;
+  --selected-sub: #505050;
+  --active: #acacac69;
+  --mine: #e2e2e2;
+  --mine-text: #202020;
+  --red: #262626;
+  --ind: #494949;
+  --veil: #00000059;
+  --shadow: 0 10px 45px #00000024;
+  --composer: #fff;
+  --composer-line: #d2d2d2;
+  --glass-rail: linear-gradient(157deg, #ffffffc2, #f8f8f8b3 58%, #e4e4e4c5);
+  --glass-bar: linear-gradient(111deg, #ffffffd9, #fbfbfba3 47%, #f0f0f0b3);
+  --glass-clear: linear-gradient(125deg, #ffffffe6, #f9f9f9c0 39%, #efefefd6);
+  --glass-solid-rail: linear-gradient(157deg, #f7f7f7, #efefef 62%, #e8e8e8);
+  --glass-solid-bar: linear-gradient(111deg, #fdfdfd, #f7f7f7 46%, #eaeaea);
+  --glass-solid-clear: linear-gradient(125deg, #fff, #f8f8f8 36%, #ededed);
+  --glass-solid-own: linear-gradient(145deg, #ececec, #e0e0e0 56%, #d5d5d5);
+  --glass-float: linear-gradient(140deg, #fff, #f5f5f5 55%, #e8e8e8);
+  --glass-float-translucent: linear-gradient(140deg, #ffffffeb, #f7f7f7d9 55%, #e8e8e8e0);
+  --glass-chip: linear-gradient(145deg, #ffffffb0, #f9f9f987 58%, #e0e0e08f);
+  --glass-bubble: #f5f5f5;
+  --glass-own: #eaeaea;
+  --glass-action: linear-gradient(145deg, #424242, #262626 58%, #141414);
+  --glass-disabled: linear-gradient(145deg, #f1f1f1, #dddddd);
+  --glass-disabled-ink: #595959;
+  --glass-edge: #1515151c;
+  --glass-own-edge: #11111125;
+  --glass-rim: #ffffffd9;
+  --glass-under: #11111125;
+  --glass-hairline: #ffffff9c;
+  --glass-shadow: #00000027;
+  --glass-ambient: #00000016;
+  --glass-veil: #00000057;
+  --glass-own-link: #252525;
+}
+
+[data-theme='dark'] :where(.shell, body:has(.shell)) {
+  --bg: #141414;
+  --rail: #191919;
+  --side: #252525;
+  --header: #222;
+  --line: #ffffff26;
+  --border: #ffffff4d;
+  --raised: #2c2c2c;
+  --input: #2c2c2c;
+  --panel: #242424;
+  --hover: #ffffff19;
+  --strong: #fafafa;
+  --text: #ededed;
+  --muted: #c2c2c2;
+  --soft: #bdbdbd;
+  --faint: #a6a6a6;
+  --mint: #f0f0f0;
+  --deep: #dedede;
+  --on-mint: #151515;
+  --selected: #454545;
+  --selected-sub: #cdcdcd;
+  --active: #ffffff2f;
+  --mine: #444;
+  --mine-text: #f8f8f8;
+  --red: #f1f1f1;
+  --ind: #dedede;
+  --veil: #000000a6;
+  --shadow: 0 12px 45px #00000078;
+  --composer: #262626;
+  --composer-line: #454545;
+  --glass-rail: linear-gradient(153deg, #323232db, #1f1f1fe6 58%, #252525e0);
+  --glass-bar: linear-gradient(110deg, #3a3a3acb, #262626ad 48%, #303030be);
+  --glass-clear: linear-gradient(125deg, #424242e5, #292929e5 42%, #343434ed);
+  --glass-solid-rail: linear-gradient(153deg, #292929, #1e1e1e 58%, #242424);
+  --glass-solid-bar: linear-gradient(110deg, #363636, #272727 48%, #313131);
+  --glass-solid-clear: linear-gradient(125deg, #393939, #272727 42%, #323232);
+  --glass-solid-own: linear-gradient(145deg, #515151, #414141 56%, #383838);
+  --glass-float: linear-gradient(140deg, #414141, #303030 46%, #252525);
+  --glass-float-translucent: linear-gradient(140deg, #484848ed, #292929d9 53%, #252525e5);
+  --glass-chip: linear-gradient(145deg, #ffffff2b, #ffffff10 60%, #ffffff14);
+  --glass-bubble: linear-gradient(145deg, #393939ed, #2b2b2beb 42%, #262626e8);
+  --glass-own: linear-gradient(145deg, #515151f5, #434343f2 53%, #373737f2);
+  --glass-action: linear-gradient(145deg, #fff, #e2e2e2 58%, #c9c9c9);
+  --glass-disabled: linear-gradient(145deg, #494949, #343434);
+  --glass-disabled-ink: #c8c8c8;
+  --glass-edge: #ffffff20;
+  --glass-own-edge: #ffffff2d;
+  --glass-rim: #ffffff38;
+  --glass-under: #00000058;
+  --glass-hairline: #ffffff20;
+  --glass-shadow: #00000088;
+  --glass-ambient: #00000022;
+  --glass-veil: #000000aa;
+  --glass-own-link: #fff;
+}
+
+.shell {
+  background-color: var(--bg);
+  background-image: none;
+  color: var(--text);
+}
+
+.shell .conversation {
+  background: #fff;
+}
+[data-theme='dark'] .shell .conversation {
+  background: #171717;
+}
+
+.shell .roster {
+  background: var(--glass-rail);
+  border-color: var(--glass-edge);
+  box-shadow:
+    inset -1px 0 var(--glass-hairline),
+    1px 0 0 var(--glass-ambient);
+}
+
+.shell .chat-header,
+.shell .club-brand,
+.shell .roster footer {
+  background: var(--glass-bar);
+  border-color: var(--line);
+  box-shadow: inset 0 1px var(--glass-rim);
+}
+
+.shell .club-brand .logo {
+  border-radius: 10px;
+  box-shadow:
+    0 0 0 1px var(--glass-rim),
+    0 4px 10px var(--glass-shadow);
+}
+
+[data-theme='dark'] .shell .club-brand .logo {
+  box-shadow:
+    0 0 0 1px #00000036,
+    0 4px 10px #00000036;
+}
+
+.shell .chat-heading {
+  border-radius: 10px;
+}
+
+.shell .chat-heading h2,
+.shell .dialog-header h2 {
+  letter-spacing: 0.035em;
+}
+
+.shell .presence i {
+  background: #28ad69;
+  box-shadow: 0 0 0 3px var(--selected);
+}
+
+.shell .people-heading > span,
+.shell .member-list > div:has(> small) {
+  background: var(--glass-chip);
+  box-shadow:
+    inset 0 0 0 1px var(--glass-edge),
+    inset 0 2px var(--glass-hairline);
+}
+
+.shell .member-list > div:hover {
+  background-color: var(--hover);
+}
+
+.shell .avatar {
+  box-shadow:
+    0 0 0 1px var(--glass-rim),
+    0 2px 5px var(--glass-ambient);
+}
+
+.shell .my-profile {
+  border-radius: 12px;
+}
+
+.shell :is(.head-tools, .roster footer, .compose-row) > .icon-btn:not(.send),
+.shell .emoji-tool > .icon-btn {
+  background: transparent;
+  box-shadow: none;
+  color: var(--muted);
+}
+
+.shell
+  :is(.head-tools, .roster footer, .compose-row, .emoji-tool)
+  > .icon-btn:not(.send):is(:hover, [aria-expanded='true']) {
+  background: var(--selected);
+  color: var(--mint);
+}
+
+.shell .date::before {
+  background: linear-gradient(90deg, transparent, var(--glass-edge));
+}
+
+.shell .date::after {
+  background: linear-gradient(90deg, var(--glass-edge), transparent);
+}
+
+.shell .message:not(.mine) .bubble,
+.shell .message .quoted,
+.shell .empty > span {
+  background: var(--glass-bubble);
+  box-shadow:
+    inset 0 0 0 1px var(--glass-edge),
+    inset 0 2px var(--glass-hairline),
+    0 1px 2px #00000006;
+}
+
+.shell .message:not(.mine) .bubble {
+  outline: none;
+}
+
+.shell .mine :is(.bubble, .quoted) {
+  background: var(--glass-own);
+  box-shadow:
+    inset 0 0 0 1px var(--glass-own-edge),
+    inset 0 2px var(--glass-hairline),
+    0 1px 2px #00000006;
+  color: var(--mine-text);
+}
+
+.shell .message .quoted {
+  opacity: 1;
+}
+
+.shell .mine .bubble a {
+  color: var(--glass-own-link);
+}
+
+.shell .composer {
+  --composer-shadow: inset 0 1px var(--glass-rim), 0 4px 18px #00000009;
+  background: var(--glass-clear);
+  border-color: var(--glass-edge);
+  box-shadow: var(--composer-shadow);
+}
+
+.shell .composer:focus-within {
+  border-color: var(--glass-own-edge);
+  box-shadow: var(--composer-shadow);
+}
+
+.shell .compose-row .separator {
+  background: linear-gradient(transparent, var(--glass-edge) 23% 77%, transparent);
+}
+
+.shell .compose-row .send,
+.shell .compose-row .send:not(:disabled):hover,
+.shell .primary:not(.destructive) {
+  background: var(--glass-action);
+  box-shadow:
+    inset 0 1px var(--glass-rim),
+    inset 0 -1px var(--glass-under),
+    0 3px 7px var(--glass-shadow);
+}
+
+.shell .compose-row .send:disabled {
+  background: var(--glass-disabled);
+  box-shadow:
+    inset 0 0 0 1px var(--glass-edge),
+    inset 0 2px var(--glass-hairline);
+  color: var(--glass-disabled-ink);
+  opacity: 1;
+}
+
+.shell
+  :is(
+    .attachment,
+    .quote-draft,
+    .profile-row,
+    .device-item,
+    .secondary,
+    .search-box,
+    .field input,
+    .gender span
+  ) {
+  background: var(--glass-chip);
+  box-shadow:
+    inset 0 0 0 1px var(--glass-edge),
+    inset 0 1px var(--glass-rim);
+}
+
+.shell .history-dialog .search-box {
+  background: var(--input);
+  box-shadow:
+    inset 0 0 0 1px var(--glass-edge),
+    0 3px 8px var(--glass-ambient);
+}
+
+.shell .profile-row {
+  background: var(--glass-own);
+}
+
+.shell :is(.profile-row, .secondary):not(:disabled):hover {
+  background: var(--selected);
+}
+
+.shell .switch {
+  background: var(--glass-disabled);
+  box-shadow:
+    inset 0 0 0 1px var(--glass-edge),
+    inset 0 2px 3px var(--glass-under);
+}
+
+.shell .switch.on {
+  background: var(--glass-action);
+}
+
+.shell .switch::before,
+.shell .switch.on::before {
+  background: var(--strong);
+  box-shadow:
+    inset 0 1px var(--glass-rim),
+    0 1px 3px var(--glass-shadow);
+}
+
+.shell .switch.on::before {
+  background: var(--on-mint);
+}
+
+.shell :is(.dialog:not(.lightbox), .message-menu, .emoji-pop, .to-bottom, .drop, .toast),
+body:has(.shell) > .toast {
+  background: var(--glass-float);
+  border-color: var(--glass-edge);
+  box-shadow:
+    inset 0 1px var(--glass-rim),
+    inset 0 -1px var(--glass-under),
+    0 3px 8px var(--glass-ambient),
+    0 18px 48px var(--glass-shadow);
+}
+
+.shell .dialog:not(.lightbox)::backdrop {
+  background: var(--glass-veil);
+  backdrop-filter: none;
+}
+
+.shell .dialog:not(.lightbox) .dialog-header {
+  background: linear-gradient(180deg, var(--glass-hairline), transparent 84%);
+}
+
+.shell .message-menu button:focus {
+  outline: 2px solid var(--mint);
+  outline-offset: -2px;
+}
+
+.shell :is(.search-box, .field, .governance-confirm) :is(input, select):focus-visible {
+  outline: 2px solid var(--mint);
+  outline-offset: 2px;
+}
+
+/* Blur the narrow chrome and floating surfaces independently of the message list. */
+@supports ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
+  .shell :is(.dialog:not(.lightbox), .message-menu, .emoji-pop) {
+    background: var(--glass-float-translucent);
+    -webkit-backdrop-filter: grayscale(1) blur(18px);
+    backdrop-filter: grayscale(1) blur(18px);
+  }
+
+  @media (min-width: 760px) {
+    .shell :is(.chat-header, .composer) {
+      -webkit-backdrop-filter: blur(12px);
+      backdrop-filter: blur(12px);
+    }
+  }
+}
+
+@media (prefers-reduced-transparency: reduce), (forced-colors: active) {
+  .shell :is(.chat-header, .composer, .dialog:not(.lightbox), .message-menu, .emoji-pop) {
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+  }
+
+  .shell :is(.dialog:not(.lightbox), .message-menu, .emoji-pop) {
+    background: var(--glass-float);
+  }
+}
+
+@media (prefers-reduced-transparency: reduce) {
+  .shell .roster {
+    background: var(--glass-solid-rail);
+  }
+
+  .shell :is(.chat-header, .club-brand, .roster footer) {
+    background: var(--glass-solid-bar);
+  }
+
+  .shell .composer {
+    background: var(--glass-solid-clear);
+  }
+
+  .shell .message:not(.mine) .bubble,
+  .shell .message .quoted {
+    background: var(--glass-solid-clear);
+  }
+
+  .shell .mine :is(.bubble, .quoted) {
+    background: var(--glass-solid-own);
+  }
+}
+
+@media (forced-colors: active) {
+  .shell .message:not(.mine) .bubble,
+  .shell .message :is(.bubble, .quoted) {
+    outline: 1px solid CanvasText;
+  }
+}

@@ -1,5 +1,5 @@
 <resources>
-    <color name="surface">#191B1F</color>
+    <color name="surface">#171717</color>
     <style name="BaseTheme" parent="android:style/Theme.Material.NoActionBar"/>
     <bool name="light_bars">false</bool>
 </resources>

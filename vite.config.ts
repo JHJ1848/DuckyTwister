@@ -1,21 +1,66 @@
 import { defineConfig } from 'vite'
+import { uiLabels } from './web/i18n-plugin'
 import react from '@vitejs/plugin-react'
+import { readFileSync } from 'node:fs'
+import { parseEnv } from 'node:util'
+import { releaseOrigin } from './server/config.js'
 
-export default defineConfig({
-  base: './',
-  envDir: false,
-  plugins: [react()],
-  server: {
-    fs: {
-      deny: [
-        '.env', '.env.*', '*.env', '*.{crt,pem,p12,pfx,key,jks,keystore,mobileprovision}', '**/.git/**',
-        '**/private/**', '**/.signing/**', '**/server/data/**', '**/*.sqlite*', '**/artifacts/**', '**/output/**',
-      ],
+const { version } = JSON.parse(readFileSync(new URL('./package.json', import.meta.url), 'utf8'))
+export default defineConfig(({ mode }) => {
+  const channel = ['candidate', 'release', 'server'].includes(mode) ? mode : 'preview'
+  let origin = ''
+  if (channel === 'candidate' || channel === 'release') {
+    // Pick only the two public client fields. Never expose dotenv contents via Vite.
+    const config = process.env.PUBLIC_ORIGIN
+      ? process.env
+      : parseEnv(readFileSync(new URL('./private/cloud.env', import.meta.url), 'utf8'))
+    if (config.PUBLIC_PATH && config.PUBLIC_PATH !== '/ducky') throw Error('PUBLIC_PATH 仅支持 /ducky 或留空')
+    origin = releaseOrigin(config.PUBLIC_ORIGIN) + (config.PUBLIC_PATH || '')
+  }
+  return {
+    base: './',
+    envDir: false,
+    envPrefix: '__DUCKY_UNUSED__',
+    define: {
+      __DUCKY_ORIGIN__: JSON.stringify(origin),
+      __DUCKY_SERVER_WEB__: channel === 'server',
+      __DUCKY_VERSION__: JSON.stringify(version),
     },
-    proxy: {
-      '/api': { target: 'http://127.0.0.1:47831' },
-      '/ws': { target: 'ws://127.0.0.1:47831', ws: true },
+    plugins: [
+      uiLabels(),
+      react(),
+      {
+        name: 'duckytwister-channel',
+        generateBundle() {
+          this.emitFile({
+            type: 'asset',
+            fileName: 'build.json',
+            source: JSON.stringify({ version, channel, origin }),
+          })
+        },
+      },
+    ],
+    server: {
+      fs: {
+        deny: [
+          '.env',
+          '.env.*',
+          '*.env',
+          '*.{crt,pem,p12,pfx,key,jks,keystore,mobileprovision}',
+          '**/.git/**',
+          '**/private/**',
+          '**/.signing/**',
+          '**/server/data/**',
+          '**/*.sqlite*',
+          '**/artifacts/**',
+          '**/output/**',
+        ],
+      },
+      proxy: {
+        '/api': { target: 'http://127.0.0.1:47831' },
+        '/ws': { target: 'ws://127.0.0.1:47831', ws: true },
+      },
     },
-  },
-  build: { target: ['es2020', 'safari16', 'chrome100'], modulePreload: false, sourcemap: false },
+    build: { target: ['es2020', 'safari16', 'chrome100'], modulePreload: false, sourcemap: false },
+  }
 })

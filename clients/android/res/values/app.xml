@@ -1,8 +1,8 @@
 <resources>
     <string name="app_name">Ducky Twister</string>
-    <string name="picker_unavailable">无法打开图片选择器</string>
-    <color name="surface">#F6F7F8</color>
-    <color name="icon_bg">#78E7BF</color>
+    <string name="picker_unavailable">Could not open the image picker</string>
+    <color name="surface">#f7f7f7</color>
+    <color name="icon_bg">#161616</color>
     <style name="BaseTheme" parent="android:style/Theme.Material.Light.NoActionBar"/>
     <bool name="light_bars">true</bool>
     <style name="AppTheme" parent="@style/BaseTheme">

@@ -1,0 +1,5 @@
+"brand" = "Ducky Twister";
+"ok" = "OK";
+"cancel" = "Cancel";
+"secure" = "Secure connection unavailable";
+"secure_detail" = "The secure service address is missing. Install a verified build.";

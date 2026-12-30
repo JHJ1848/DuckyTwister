@@ -1,13 +1,25 @@
 package com.duckytwister.chat.preview;
 
+import android.Manifest;
+import android.content.pm.PackageManager;
+import android.os.SystemClock;
+import android.view.KeyEvent;
+import android.view.MotionEvent;
+import android.webkit.PermissionRequest;
 import android.app.Activity;
+import android.app.NotificationManager;
+import android.content.res.Configuration;
 import android.content.ActivityNotFoundException;
 import android.content.ClipData;
 import android.content.Intent;
+import android.media.AudioManager;
 import android.graphics.Insets;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
+import android.os.Handler;
+import android.os.Looper;
+import android.os.Message;
 import android.view.View;
 import android.view.WindowInsets;
 import android.view.WindowInsetsController;
@@ -16,21 +28,47 @@ import android.webkit.ValueCallback;
 import android.webkit.WebChromeClient;
 import android.webkit.WebMessage;
 import android.webkit.WebMessagePort;
+import android.webkit.WebResourceRequest;
 import android.webkit.WebSettings;
 import android.webkit.WebView;
+import android.webkit.WebViewClient;
 import android.widget.FrameLayout;
 import android.widget.Toast;
+import android.window.OnBackInvokedCallback;
 import android.window.OnBackInvokedDispatcher;
+import java.net.IDN;
+import java.net.URI;
+import java.net.URISyntaxException;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Locale;
 
 public final class MainActivity extends Activity {
+    private static final int MICROPHONE = 102;
+    private PermissionRequest audioRequest;
+    private boolean awaitingPermission;
+    private long gestureDeadline;
     private static final int PICK_IMAGE = 101;
+    private static final long AUDIO_POLL_MS = 1000;
     private WebView web;
     private FrameLayout frame;
     private WebMessagePort appearance;
+    private WebMessagePort audioState;
+    private Boolean lastMuted;
     private ValueCallback<Uri[]> picker;
     private boolean multiple;
+    private boolean resumed;
+    private boolean handlingBack;
+    private OnBackInvokedDispatcher backDispatcher;
+    private OnBackInvokedCallback backCallback;
+    private final Handler audioHandler = new Handler(Looper.getMainLooper());
+    private final List<WebView> popups = new ArrayList<>();
+    private final Runnable refreshAudioState = new Runnable() {
+        @Override public void run() {
+            syncAudioState();
+            if (resumed) audioHandler.postDelayed(this, AUDIO_POLL_MS);
+        }
+    };
 
     @Override protected void onCreate(Bundle state) {
         super.onCreate(state);
@@ -46,7 +84,7 @@ public final class MainActivity extends Activity {
             });
         } else if (Build.VERSION.SDK_INT == 26) {
             // Android 8.0 does not support dark navigation icons.
-            getWindow().setNavigationBarColor(0xff191b1f);
+            getWindow().setNavigationBarColor(0xff171717);
         }
 
         web = new WebView(this);
@@ -61,9 +99,46 @@ public final class MainActivity extends Activity {
         options.setAllowContentAccess(false);
         options.setGeolocationEnabled(false);
         options.setMixedContentMode(WebSettings.MIXED_CONTENT_NEVER_ALLOW);
+        options.setSupportMultipleWindows(true);
+        options.setJavaScriptCanOpenWindowsAutomatically(false);
         CookieManager.getInstance().setAcceptThirdPartyCookies(web, false);
-        web.setWebViewClient(new LocalContent(getAssets(), this::connectAppearance));
+        web.setWebViewClient(new LocalContent(getAssets(), this::connectAppearance,
+                this::openExternalLink));
+        web.setOnTouchListener((v, event) -> {
+            if (event.getActionMasked() == MotionEvent.ACTION_DOWN)
+                gestureDeadline = SystemClock.uptimeMillis() + 2000;
+            return false;
+        });
+        web.setOnKeyListener((v, code, event) -> {
+            if (event.getAction() == KeyEvent.ACTION_DOWN && (code == KeyEvent.KEYCODE_ENTER
+                    || code == KeyEvent.KEYCODE_SPACE || code == KeyEvent.KEYCODE_DPAD_CENTER))
+                gestureDeadline = SystemClock.uptimeMillis() + 2000;
+            return false;
+        });
         web.setWebChromeClient(new WebChromeClient() {
+            @Override public void onPermissionRequest(PermissionRequest request) {
+                String[] resources = request.getResources();
+                if (!resumed || !hasWindowFocus() || !isTrustedEntry(web)
+                        || !LocalContent.local(request.getOrigin()) || resources.length != 1
+                        || !PermissionRequest.RESOURCE_AUDIO_CAPTURE.equals(resources[0])
+                        || audioRequest != null || awaitingPermission || SystemClock.uptimeMillis() > gestureDeadline) {
+                    request.deny();
+                    return;
+                }
+                gestureDeadline = 0;
+                audioRequest = request;
+                if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
+                    finishMicrophone(true);
+                } else {
+                    awaitingPermission = true;
+                    requestPermissions(new String[]{Manifest.permission.RECORD_AUDIO}, MICROPHONE);
+                }
+            }
+
+            @Override public void onPermissionRequestCanceled(PermissionRequest request) {
+                if (audioRequest == request) audioRequest = null;
+            }
+
             @Override public boolean onShowFileChooser(WebView view, ValueCallback<Uri[]> callback,
                                                        FileChooserParams params) {
                 if (view.getUrl() == null || !LocalContent.isEntry(Uri.parse(view.getUrl())) || picker != null
@@ -87,18 +162,84 @@ public final class MainActivity extends Activity {
                 }
                 return true;
             }
+
+            @Override public boolean onCreateWindow(WebView view, boolean dialog, boolean userGesture,
+                                                    Message resultMsg) {
+                if (view != web || !userGesture || !isTrustedEntry(view)) return false;
+                WebView popup = new WebView(MainActivity.this);
+                popup.setVisibility(View.INVISIBLE);
+                popup.getSettings().setJavaScriptEnabled(false);
+                popup.getSettings().setAllowFileAccess(false);
+                popup.getSettings().setAllowContentAccess(false);
+                popup.getSettings().setBlockNetworkLoads(true);
+                FrameLayout.LayoutParams size = new FrameLayout.LayoutParams(1, 1);
+                frame.addView(popup, size);
+                popups.add(popup);
+                popup.setWebViewClient(new WebViewClient() {
+                    private boolean handled;
+
+                    @Override public boolean shouldOverrideUrlLoading(WebView child,
+                                                                       WebResourceRequest request) {
+                        if (!request.isForMainFrame()) return true;
+                        if (!handled) {
+                            handled = true;
+                            Uri destination = request.getUrl();
+                            if ("GET".equalsIgnoreCase(request.getMethod()) && isTrustedEntry(web)
+                                    && !LocalContent.isEntry(destination)) {
+                                openExternalLink(destination);
+                            }
+                            discardPopup(child);
+                        }
+                        return true;
+                    }
+                });
+                WebView.WebViewTransport transport = (WebView.WebViewTransport) resultMsg.obj;
+                transport.setWebView(popup);
+                resultMsg.sendToTarget();
+                return true;
+            }
         });
 
         frame.addView(web);
         setContentView(frame);
         if (Build.VERSION.SDK_INT >= 33) {
-            getOnBackInvokedDispatcher().registerOnBackInvokedCallback(
-                    OnBackInvokedDispatcher.PRIORITY_DEFAULT, this::onBackPressed);
+            backDispatcher = getOnBackInvokedDispatcher();
+            backCallback = this::dispatchBack;
+            backDispatcher.registerOnBackInvokedCallback(OnBackInvokedDispatcher.PRIORITY_DEFAULT, backCallback);
         }
         web.loadUrl("https://localhost/index.html?native=android");
     }
 
+    private void finishMicrophone(boolean allowed) {
+        PermissionRequest request = audioRequest;
+        audioRequest = null;
+        if (request == null) return;
+        if (allowed && resumed && isTrustedEntry(web) && LocalContent.local(request.getOrigin())
+                && checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
+            request.grant(new String[]{PermissionRequest.RESOURCE_AUDIO_CAPTURE});
+        } else {
+            request.deny();
+        }
+    }
+
+    @Override public void onRequestPermissionsResult(int code, String[] permissions, int[] results) {
+        super.onRequestPermissionsResult(code, permissions, results);
+        if (code != MICROPHONE) return;
+        awaitingPermission = false;
+        boolean granted = results.length == 1 && results[0] == PackageManager.PERMISSION_GRANTED;
+        if (!granted || resumed) finishMicrophone(granted);
+    }
+
+    @Override protected void onStop() {
+        gestureDeadline = 0;
+        finishMicrophone(false);
+        if (web != null && isTrustedEntry(web))
+            web.evaluateJavascript("window.dispatchEvent(new Event('duckytwister-pause'))", null);
+        super.onStop();
+    }
+
     private void connectAppearance() {
+        finishMicrophone(false);
         if (appearance != null) appearance.close();
         WebMessagePort[] ports = web.createWebMessageChannel();
         appearance = ports[0];
@@ -110,10 +251,124 @@ public final class MainActivity extends Activity {
         });
         web.postWebMessage(new WebMessage("duckytwister-appearance", new WebMessagePort[]{ports[1]}),
                 Uri.parse("https://localhost"));
+        connectAudioState();
+    }
+
+    private void connectAudioState() {
+        if (audioState != null) audioState.close();
+        WebMessagePort[] ports = web.createWebMessageChannel();
+        audioState = ports[0];
+        audioState.setWebMessageCallback(new WebMessagePort.WebMessageCallback() {
+            @Override public void onMessage(WebMessagePort source, WebMessage message) {
+                // The page receives native state only; messages from the page are ignored.
+            }
+        });
+        lastMuted = null;
+        web.postWebMessage(new WebMessage("duckytwister-audio-state", new WebMessagePort[]{ports[1]}),
+                Uri.parse("https://localhost"));
+        syncAudioState();
+    }
+
+    private void syncAudioState() {
+        if (audioState == null || web == null) return;
+        AudioManager audio = (AudioManager) getSystemService(AUDIO_SERVICE);
+        NotificationManager notifications = (NotificationManager) getSystemService(NOTIFICATION_SERVICE);
+        boolean muted = !resumed || audio == null || notifications == null;
+        if (audio != null) {
+            muted |= audio.getRingerMode() != AudioManager.RINGER_MODE_NORMAL
+                    || audio.isStreamMute(AudioManager.STREAM_MUSIC)
+                    || audio.getStreamVolume(AudioManager.STREAM_MUSIC) == 0;
+        }
+        if (notifications != null) {
+            try {
+                muted |= notifications.getCurrentInterruptionFilter()
+                        != NotificationManager.INTERRUPTION_FILTER_ALL;
+            } catch (SecurityException ignored) {
+                // Fail closed if an Android build restricts reading the current filter.
+                muted = true;
+            }
+        }
+        if (lastMuted == null || lastMuted != muted) {
+            lastMuted = muted;
+            audioState.postMessage(new WebMessage("{\"muted\":" + muted + "}"));
+        }
+    }
+
+    private boolean isTrustedEntry(WebView view) {
+        String current = view.getUrl();
+        return current != null && LocalContent.isEntry(Uri.parse(current));
+    }
+
+    private boolean openExternalLink(Uri destination) {
+        if (destination == null) return false;
+        URI parsed;
+        try {
+            parsed = new URI(destination.toString());
+        } catch (URISyntaxException e) {
+            return false;
+        }
+        String scheme = parsed.getScheme();
+        if (scheme == null || !("http".equalsIgnoreCase(scheme) || "https".equalsIgnoreCase(scheme))
+                || !parsed.isAbsolute() || parsed.isOpaque() || parsed.getRawAuthority() == null
+                || parsed.getRawUserInfo() != null) return false;
+        if (parsed.getHost() == null) {
+            parsed = asciiIdnUri(parsed, scheme);
+            if (parsed == null) return false;
+        }
+        if (parsed.getHost() == null || parsed.getHost().isEmpty()
+                || parsed.getPort() > 65535 || parsed.getPort() == 0) return false;
+        Intent intent = new Intent(Intent.ACTION_VIEW, Uri.parse(parsed.toASCIIString()))
+                .addCategory(Intent.CATEGORY_BROWSABLE);
+        try {
+            startActivity(intent);
+            return true;
+        } catch (ActivityNotFoundException | SecurityException e) {
+            return false;
+        }
+    }
+
+    private URI asciiIdnUri(URI source, String scheme) {
+        String authority = source.getRawAuthority();
+        int colon = authority.lastIndexOf(':');
+        int port = -1;
+        String hostname = authority;
+        if (colon >= 0) {
+            hostname = authority.substring(0, colon);
+            String rawPort = authority.substring(colon + 1);
+            if (rawPort.isEmpty() || !rawPort.matches("[0-9]{1,5}")) return null;
+            try {
+                port = Integer.parseInt(rawPort);
+            } catch (NumberFormatException e) {
+                return null;
+            }
+            if (port == 0 || port > 65535) return null;
+        }
+        try {
+            String asciiHost = IDN.toASCII(hostname, IDN.USE_STD3_ASCII_RULES);
+            StringBuilder value = new StringBuilder(scheme).append("://").append(asciiHost);
+            if (port >= 0) value.append(':').append(port);
+            if (source.getRawPath() != null) value.append(source.getRawPath());
+            if (source.getRawQuery() != null) value.append('?').append(source.getRawQuery());
+            if (source.getRawFragment() != null) value.append('#').append(source.getRawFragment());
+            URI result = new URI(value.toString());
+            return result.getHost() == null || result.getHost().isEmpty() ? null : result;
+        } catch (IllegalArgumentException | URISyntaxException e) {
+            return null;
+        }
+    }
+
+    private void discardPopup(WebView popup) {
+        frame.post(() -> {
+            if (!popups.remove(popup)) return;
+            if (popup.getParent() instanceof FrameLayout) {
+                ((FrameLayout) popup.getParent()).removeView(popup);
+            }
+            popup.destroy();
+        });
     }
 
     private void setSurface(boolean light) {
-        int color = light ? 0xfffafbfb : 0xff191b1f;
+        int color = light ? 0xfffafafa : 0xff171717;
         frame.setBackgroundColor(color);
         web.setBackgroundColor(color);
         if (Build.VERSION.SDK_INT >= 30) {
@@ -134,12 +389,24 @@ public final class MainActivity extends Activity {
     }
 
     @Override public void onBackPressed() {
+        dispatchBack();
+    }
+
+    private void dispatchBack() {
+        if (handlingBack || web == null) return;
+        handlingBack = true;
         web.evaluateJavascript("window.dispatchEvent(new Event('duckytwister-back',{cancelable:true}))",
                 value -> {
+                    handlingBack = false;
                     if ("false".equals(value) || isDestroyed()) return;
                     if (Build.VERSION.SDK_INT >= 31 && moveTaskToBack(false)) return;
                     finishAfterTransition();
                 });
+    }
+
+    @Override public void onConfigurationChanged(Configuration configuration) {
+        super.onConfigurationChanged(configuration);
+        frame.requestApplyInsets();
     }
 
     @Override protected void onActivityResult(int code, int result, Intent data) {
@@ -159,11 +426,30 @@ public final class MainActivity extends Activity {
         finishPicking(images.isEmpty() ? null : images.toArray(new Uri[0]));
     }
 
+    @Override protected void onResume() {
+        super.onResume();
+        resumed = true;
+        if (web != null) web.onResume();
+        if (!awaitingPermission) finishMicrophone(true);
+        audioHandler.removeCallbacks(refreshAudioState);
+        syncAudioState();
+        audioHandler.postDelayed(refreshAudioState, AUDIO_POLL_MS);
+    }
+
+    @Override protected void onPause() {
+        resumed = false;
+        gestureDeadline = 0;
+        audioHandler.removeCallbacks(refreshAudioState);
+        syncAudioState();
+        if (web != null) web.onPause();
+        super.onPause();
+    }
+
     private void acceptImage(List<Uri> images, Uri uri) {
         if (uri == null || !"content".equals(uri.getScheme())) return;
         try {
             String type = getContentResolver().getType(uri);
-            if (type != null && type.startsWith("image/")) images.add(uri);
+            if (type != null && type.toLowerCase(Locale.ROOT).startsWith("image/")) images.add(uri);
         } catch (SecurityException ignored) {
             // The provider may revoke a temporary grant before returning the result.
         }
@@ -176,8 +462,22 @@ public final class MainActivity extends Activity {
     }
 
     @Override protected void onDestroy() {
+        audioHandler.removeCallbacks(refreshAudioState);
+        if (backDispatcher != null && backCallback != null) {
+            backDispatcher.unregisterOnBackInvokedCallback(backCallback);
+            backCallback = null;
+            backDispatcher = null;
+        }
         if (appearance != null) appearance.close();
+        if (audioState != null) audioState.close();
         finishPicking(null);
+        for (WebView popup : new ArrayList<>(popups)) {
+            if (popup.getParent() instanceof FrameLayout) {
+                ((FrameLayout) popup.getParent()).removeView(popup);
+            }
+            popup.destroy();
+        }
+        popups.clear();
         ((FrameLayout) web.getParent()).removeView(web);
         web.destroy();
         super.onDestroy();

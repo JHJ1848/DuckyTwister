@@ -8,7 +8,15 @@ import { once } from 'node:events'
 const root = resolve('output')
 await mkdir(root, { recursive: true })
 const dataDir = await mkdtemp(join(root, 'device-validation-'))
-const app = createDuckyTwister({ dataDir })
+let code
+const app = createDuckyTwister({
+  dataDir,
+  mailer: {
+    send: async (message) => {
+      code = message.code
+    },
+  },
+})
 const base = await app.listen(Number(process.env.DUCKYTWISTER_DEVICE_PORT || 47835))
 const testSecret = 'DuckyTwister' + randomUUID().replaceAll('-', '').slice(0, 10)
 async function call(path, token = '', data) {
@@ -27,12 +35,15 @@ for (const [name, avatar] of [
   ['DuckyTwisterQA', 1],
   ['DuckyTwisterDesk', 4],
 ]) {
-  users.push(await call('/register', '', { name, avatar, password: testSecret }))
+  const email = 'fixture' + avatar + '@example.org'
+  await call('/registration/email-code', '', { email })
+  users.push(
+    await call('/register', '', { name, avatar, gender: 'private', password: testSecret, email, code }),
+  )
 }
 const host = users[0].token
-const { room } = await call('/rooms', host, { name: '海边放映室', cover: 0 })
+const room = (await call('/rooms', host)).rooms.find((r) => r.isPlaza)
 const path = '/rooms/' + room.id + '/messages'
-for (const user of users.slice(1)) await call('/join', user.token, { code: room.code })
 async function send(text, file = false) {
   const form = new FormData()
   form.set('clientId', randomUUID())

@@ -1,4 +1,5 @@
 import sharp from 'sharp'
+import { MAX_VOICE_BYTES, validateVoice } from './voice.js'
 
 export class HttpError extends Error {
   constructor(status, code, message) {
@@ -6,6 +7,13 @@ export class HttpError extends Error {
     this.status = status
     this.code = code
   }
+}
+
+export function publicError(error) {
+  if (error instanceof HttpError) return error
+  if (error.errcode === 13) return new HttpError(507, 'STORAGE_FULL', '服务存储已满，请联系管理员')
+  console.error('请求失败', error.code ?? error.name)
+  return new HttpError(500, 'INTERNAL', '服务暂时不可用，请稍后再试')
 }
 
 export function check(condition, message = '请求参数有误', status = 400, code = 'INVALID_INPUT') {
@@ -62,7 +70,7 @@ export function concurrency(limit) {
 const fileLimit = 4 * 1024 * 1024
 
 async function read(req, max) {
-  const validate = n => check(n <= max, '请求过大，图片请控制在 4 MiB 内', 413, 'TOO_LARGE')
+  const validate = n => check(n <= max, '请求过大', 413, 'TOO_LARGE')
   validate(Number(req.headers['content-length'] ?? 0))
   let length = 0
   const parts = []
@@ -74,16 +82,22 @@ async function read(req, max) {
   return Buffer.concat(parts, length)
 }
 
-export async function jsonBody(req) {
+export async function jsonBody(req, max = 16 * 1024) {
   check(/^application\/json(?:;|$)/i.test(req.headers['content-type']), '需要 JSON 请求', 415, 'CONTENT_TYPE')
-  const bytes = await read(req, 16 * 1024)
+  const bytes = await read(req, max)
   let value
   try { value = JSON.parse(bytes.toString()) } catch { check(false, 'JSON 格式有误') }
   check(value && typeof value === 'object' && !Array.isArray(value))
   return value
 }
 
-export async function messageBody(req) {
+export function validateClientId(clientId) {
+  check(typeof clientId === 'string' && /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i.test(clientId),
+    '消息编号需要使用 UUID')
+  return clientId
+}
+
+export async function multipart(req) {
   const type = req.headers['content-type']
   check(/^multipart\/form-data\s*;/i.test(type), '需要使用表单发送消息', 415, 'CONTENT_TYPE')
   const bytes = await read(req, fileLimit + 16 * 1024)
@@ -91,19 +105,79 @@ export async function messageBody(req) {
   try {
     form = await new Response(bytes, { headers: { 'Content-Type': type } }).formData()
   } catch { check(false, '无法读取表单') }
+  return form
+}
+
+function stickerFields(stickerId, officialSticker) {
+  check(stickerId == null || officialSticker == null, '一次只能发送一个表情')
+  if (stickerId != null) return { stickerId: numberId(stickerId) }
+  if (officialSticker != null) {
+    check(typeof officialSticker === 'string' && /^bird-(0[1-9]|1[0-9]|2[0-4])$/.test(officialSticker), '无效的官方贴纸')
+    return { officialSticker }
+  }
+}
+
+export async function messageBody(req) {
+  const form = await multipart(req)
   const clientId = form.get('clientId')
-  check(typeof clientId === 'string' && /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i.test(clientId),
-    '消息编号需要使用 UUID')
+  validateClientId(clientId)
   const image = form.get('image')
   check(!image || image instanceof File, '图片格式无效')
   check(!image || image.size <= fileLimit, '图片不能超过 4 MiB', 413, 'TOO_LARGE')
-  const raw = form.get('text') ?? ''
-  check(typeof raw === 'string' && !/[\u0000-\u0008\u000b\u000c\u000e-\u001f]/.test(raw))
-  const text = raw.replace(/\r\n?/g, '\n').trim()
-  check(text || image, '请填写消息或选择图片')
-  check([...text].length <= 2000, '消息最多 2000 字符')
+  const voice = form.get('voice')
+  check(voice === null || (voice instanceof File && !image), '请单独发送语音文件')
+  check(!voice || voice.size <= MAX_VOICE_BYTES, '语音不能超过 2 MiB', 413, 'TOO_LARGE')
+  const sticker = stickerFields(form.get('stickerId'), form.get('officialSticker'))
+  check(!sticker || (!image && !voice), '表情不能与图片或语音一同发送')
+  const text = messageText(form.get('text') ?? '', image || voice || sticker)
+  let mentions
+  if (form.has('mentions')) {
+    try { mentions = JSON.parse(form.get('mentions')) } catch { check(false, '提及列表无效') }
+  }
   const replyTo = form.get('replyTo')
-  return { clientId, text, image, replyTo: replyTo ? numberId(replyTo) : null }
+  return { clientId, text, image, voice, ...sticker, mentions: mentionRanges(text, mentions), replyTo: replyTo ? numberId(replyTo) : null }
+}
+
+export async function parseVoice(file) {
+  try {
+    const { data, mime, durationMs } = await validateVoice(Buffer.from(await file.arrayBuffer()))
+    return { data, mime, duration: durationMs / 1000 }
+  } catch {
+    throw new HttpError(400, 'VOICE_INVALID', '请选择 0.4 至 60 秒的有效语音')
+  }
+}
+
+function mentionRanges(text, items = []) {
+  check(Array.isArray(items) && items.length <= 20, '一条消息最多提及 20 次')
+  let previous = 0
+  return items.map(item => {
+    const { userId, start, end } = item ?? {}
+    check(Number.isSafeInteger(userId) && userId > 0 &&
+      Number.isInteger(start) && Number.isInteger(end) && start >= previous &&
+      end > start + 1 && end <= text.length && text[start] === '@', '提及位置无效')
+    previous = end
+    return { userId, start, end }
+  })
+}
+
+export function textPost(frame) {
+  const { clientId, text, replyTo } = frame
+  validateClientId(clientId)
+  check(!('image' in frame) && !('voice' in frame) && (replyTo === undefined || typeof replyTo === 'number'))
+  const sticker = stickerFields(frame.stickerId, frame.officialSticker)
+  const normalized = messageText(text ?? '', sticker)
+  return {
+    clientId, text: normalized, ...sticker, mentions: mentionRanges(normalized, frame.mentions),
+    replyTo: replyTo === undefined ? null : numberId(replyTo),
+  }
+}
+
+function messageText(raw, attachment) {
+  check(typeof raw === 'string' && !/\p{Cs}/u.test(raw) && !/[\u0000-\u0008\u000b\u000c\u000e-\u001f]/.test(raw))
+  const text = raw.replace(/\r\n?/g, '\n').trim()
+  check(text || attachment, '请填写消息或选择图片')
+  check([...text].length <= 2000, '消息最多 2000 字符')
+  return text
 }
 
 function staticFormat(buf) {
@@ -137,5 +211,27 @@ export async function convertImage(file) {
   } catch (error) {
     if (error instanceof HttpError) throw error
     throw new HttpError(422, 'IMAGE_INVALID', '无法读取图片，请确认文件完整且不超过 2000 万像素')
+  }
+}
+
+
+export async function convertAvatar(value) {
+  const prefix = 'data:image/jpeg;base64,'
+  check(typeof value === 'string' && value.startsWith(prefix), '请上传 JPEG 头像', 415, 'IMAGE_FORMAT')
+  const encoded = value.slice(prefix.length)
+  const bytes = Buffer.from(encoded, 'base64')
+  check(bytes.length <= 256 * 1024, '头像不能超过 256 KiB', 413, 'TOO_LARGE')
+  check(bytes.toString('base64') === encoded && staticFormat(bytes) === 'jpeg',
+    '请上传有效的 JPEG 头像', 415, 'IMAGE_FORMAT')
+  try {
+    const source = sharp(bytes, { limitInputPixels: 1024 ** 2, failOn: 'warning' })
+    const info = await source.metadata()
+    check(info.format === 'jpeg' && info.width <= 1024 && info.height <= 1024 && (info.pages ?? 1) === 1,
+      '需要不超过 1024 × 1024 的 JPEG 头像', 422, 'IMAGE_INVALID')
+    return await source.rotate().resize(192, 192, { fit: 'cover' })
+      .webp({ quality: 78 }).timeout({ seconds: 5 }).toBuffer()
+  } catch (error) {
+    if (error instanceof HttpError) throw error
+    throw new HttpError(422, 'IMAGE_INVALID', '请检查头像文件是否完整且不超过 1024 × 1024')
   }
 }

@@ -1,9 +1,65 @@
+import { getLocale, t } from './i18n'
+export type Gender = 'male' | 'female' | 'private'
+export type Profile = {
+  name: string
+  gender: Gender
+  avatar: number
+  avatarData?: string
+  email?: string
+  code?: string
+}
+export type MailReceipt = { ok: true; expiresIn: number; retryAfter: number; delivery: string }
+export type DeviceSession = {
+  id: string
+  current: boolean
+  device: string
+  createdAt: number | null
+  expiresAt: number
+}
+export type Decision = 'dismiss' | 'remove' | 'mute' | 'remove_mute'
+export type Report = { id: number; message: Message; reason: string; createdAt: number }
+export type Mute = { user: User; mutedUntil: number }
+export type Action = {
+  id: number
+  action: Decision | 'unmute'
+  createdAt: number
+  moderatorId: number | null
+  userId: number | null
+  messageId: number | null
+}
 export interface User {
+  moderator?: boolean
+  mutedUntil?: number | null
+  gender?: Gender | null
+  needsEmail?: boolean
+  avatarVersion?: string | null
   id: number
   name: string
   avatar: number
 }
+export type Availability = 'online' | 'away' | 'busy' | 'invisible'
+export type Presence = { status: Availability; dnd: boolean }
+export type Sticker = {
+  id: number
+  name: string
+  keywords: string[]
+  pinned: boolean
+  width: number
+  height: number
+  animated: boolean
+  bytes: number
+}
+export type StickerChange = {
+  id?: number
+  name?: string
+  keywords?: string[]
+  pinned?: boolean
+  order?: number[]
+  remove?: number[]
+}
 export interface Member extends User {
+  status?: Exclude<Availability, 'invisible'> | 'offline'
+  dnd?: boolean
   online: boolean
 }
 export interface Photo {
@@ -12,12 +68,25 @@ export interface Photo {
   bytes: number
 }
 export interface Quote {
+  officialSticker?: string
+  stickerId?: number
   id: number
   user: User
   text: string
+  hasVoice?: boolean
   hasImage: boolean
+  recalled?: boolean
 }
+export type Mention = { userId: number; start: number; end: number }
+export type Voice = { duration: number; mime: string; file?: File }
+export type Inbox = { count: number; ids: number[] }
 export interface Message {
+  officialSticker?: string
+  stickerId?: number
+  animated?: boolean
+  mentions?: Mention[]
+  voice?: Voice
+  recalled?: boolean
   id: number
   roomId: number
   clientId: string
@@ -33,40 +102,97 @@ export interface Room {
   code: string
   cover: number
   ownerId: number
+  isPlaza?: boolean
   memberCount: number
   onlineCount: number
   lastMessage: Message | null
   unread: number
   createdAt: number
 }
-export type Session = { base: string; user: User; token: string }
+export type Session = { base: string; user: User; token: string; remember?: boolean }
 export type RoomInfo = { room: Room; members: Member[] }
-export type Query = { before?: number; after?: number; images?: 1; q?: string; limit?: number }
-export type Page = { messages: Message[]; more: boolean }
+export type Query = {
+  filters?: string
+  repliesTo?: number
+  around?: number
+  clientId?: string
+  ids?: string
+  beforeScore?: number
+  before?: number
+  after?: number
+  images?: 1
+  q?: string
+  limit?: number
+}
+export type Page = { nextScore?: number; messages: Message[]; more: boolean; moreAfter?: boolean }
 export type Attachment = { file: File; info: Photo }
-export type Post = { clientId: string; text: string; file?: Attachment; replyTo?: Quote }
+export type Post = {
+  stickerId?: number
+  sticker?: Sticker
+  officialSticker?: string
+  mentions?: Mention[]
+  voice?: Voice & { file: File }
+  clientId: string
+  text: string
+  file?: Attachment
+  replyTo?: Quote
+}
 export type Incoming =
-  | { type: 'message'; message: Message }
+  | { type: 'stickers' }
+  | ({ type: 'myPresence' } & Presence)
+  | ({ type: 'mentions'; roomId: number } & Inbox)
+  | { type: 'message' | 'recall'; message: Message }
+  | { type: 'profile'; user: User }
   | { type: 'rooms'; roomId: number; readThrough?: number }
+  | { type: 'presence'; roomId: number; onlineCount: number }
   | { type: 'typing'; roomId: number; user: User }
+  | { type: 'blocks' | 'reports' }
+  | { type: 'accountDeleted'; userId: number }
+  | { type: 'mute'; mutedUntil: number | null }
   | { type: 'ready' | 'down' | 'expired' }
-export type Link = { disconnect: () => void; typing: (id: number) => void; retry: () => void }
+export type Link = {
+  activity: (away: boolean) => void
+  disconnect: () => void
+  typing: (id: number) => void
+  retry: () => void
+}
 export interface Client {
-  demo: boolean
+  imV3?: boolean
+  presence(patch?: Partial<Presence>): Promise<Presence>
+  stickers(): Promise<Sticker[]>
+  addSticker(source: File | number, name?: string): Promise<{ sticker: Sticker; duplicate: boolean }>
+  editStickers(patch: StickerChange): Promise<Sticker[]>
+  sticker(id: number, large?: boolean): Promise<Blob>
   key: string
   user: User
   base: string
   me(): Promise<User>
-  profile(avatar: number): Promise<User>
+  profile(profile: Profile): Promise<User>
+  emailCode(email: string): Promise<MailReceipt>
+  changePassword(currentPassword: string, password: string): Promise<void>
+  sessions(): Promise<DeviceSession[]>
+  revokeSessions(id?: string): Promise<void>
+  deleteAccount(password: string): Promise<void>
+  blocks(): Promise<User[]>
+  block(userId: number, blocked: boolean): Promise<void>
+  report(message: Message, reason: string): Promise<void>
+  reports(): Promise<Report[]>
+  decide(id: number, action: Decision, minutes?: number): Promise<void>
+  mutes(): Promise<Mute[]>
+  unmute(userId: number): Promise<void>
+  actions(): Promise<Action[]>
+  portrait(user: User): Promise<Blob>
+  recall(m: Message): Promise<Message>
   rooms(): Promise<Room[]>
   info(id: number): Promise<RoomInfo>
-  create(name: string, cover: number): Promise<Room>
-  join(code: string): Promise<Room>
-  rotate(id: number): Promise<Room>
-  leave(id: number): Promise<void>
   read(id: number, messageId: number): Promise<void>
-  history(id: number, params?: Query): Promise<Page>
-  post(room: number, post: Post): Promise<Message>
+  imV2?: boolean
+  members(id: number, q?: string, after?: number, signal?: AbortSignal): Promise<Member[]>
+  lookup(id: number, userId: number): Promise<Member | undefined>
+  mentions(id: number, messageId?: number): Promise<Inbox>
+  voice(message: Message): Promise<Blob>
+  history(id: number, params?: Query, signal?: AbortSignal): Promise<Page>
+  post(room: number, post: Post, progress?: (percent: number) => void): Promise<Message>
   photo(message: Message, large: boolean): Promise<Blob | string>
   connect(event: (e: Incoming) => void): Link
   logout(): Promise<void>
@@ -75,51 +201,83 @@ export function errorText(e: unknown) {
   return e instanceof Error ? e.message : '操作失败，请稍后重试'
 }
 export function quote(m: Message): Quote {
-  return { id: m.id, user: m.user, text: m.text, hasImage: !!m.image }
+  return {
+    officialSticker: m.officialSticker,
+    stickerId: m.stickerId,
+    id: m.id,
+    user: m.user,
+    text: m.text,
+    hasImage: !!m.image,
+    hasVoice: !!m.voice,
+  }
 }
-export function excerpt(m: Pick<Message, 'image' | 'text'>) {
-  return ((m.image ? '[图片] ' : '') + m.text).trim()
+export function excerpt(m: Pick<Message, 'image' | 'text' | 'voice' | 'stickerId' | 'officialSticker'>) {
+  return (
+    (m.officialSticker || m.stickerId
+      ? t('[表情]') + ' '
+      : m.voice
+        ? t('[语音]') + ' '
+        : m.image
+          ? t('[图片]') + ' '
+          : '') + m.text
+  ).trim()
 }
 export function bytes(n: number) {
   if (n >= 1048576) return (n / 1048576).toFixed(1) + ' MB'
   return Math.max(1, Math.round(n / 1024)) + ' KB'
 }
+const clocks = new Map<string, Intl.DateTimeFormat>()
 export function time(n: number) {
-  return new Date(n).toTimeString().slice(0, 5)
+  const locale = getLocale()
+  if (!clocks.has(locale))
+    clocks.set(locale, new Intl.DateTimeFormat(locale, { hour: '2-digit', minute: '2-digit' }))
+  return clocks.get(locale)!.format(n)
 }
 export function day(n: number, short = false) {
   const d = new Date(n),
     today = new Date()
-  if (today.toDateString() === d.toDateString()) return short ? time(n) : '今天'
+  if (today.toDateString() === d.toDateString()) return short ? time(n) : t('今天')
   today.setDate(today.getDate() - 1)
-  if (today.toDateString() === d.toDateString()) return '昨天'
-  return (
-    (d.getFullYear() === new Date().getFullYear() ? '' : d.getFullYear() + '年') +
-    (d.getMonth() + 1) +
-    '月' +
-    d.getDate() +
-    '日'
-  )
+  if (today.toDateString() === d.toDateString()) return t('昨天')
+  return d.toLocaleDateString(getLocale(), {
+    year: d.getFullYear() !== new Date().getFullYear() ? 'numeric' : undefined,
+    month: 'short',
+    day: 'numeric',
+    weekday: short ? undefined : 'short',
+  })
 }
-const embeddedArt = (window as Window & { duckytwisterPreviewArt?: Record<string, string> }).duckytwisterPreviewArt
-export const offlineReview = !!embeddedArt && location.protocol === 'about:'
-export function asset(name: string) {
-  return offlineReview ? embeddedArt![name] : './art/' + name
-}
-export function art(type: 'room' | 'avatar', id: number) {
-  return asset(`${type}-${id}.webp`)
-}
+export const asset = (name: string) => './art/' + name
+export const portrait = (id: number) => asset('avatar-' + id + '.webp')
 export const params = new URLSearchParams(location.search)
-export const native = params.get('native') || (location.protocol === 'duckytwister:' ? 'ios' : '')
-export const nativeApp = ['android', 'windows', 'ios'].includes(native)
-export const defaultServer = offlineReview
+declare const __DUCKY_SERVER_WEB__: boolean
+export const native = __DUCKY_SERVER_WEB__
   ? ''
-  : nativeApp
-    ? native === 'windows' ? 'http://127.0.0.1:47831' : ''
-    : new URL('.', location.href).href.replace(/\/$/, '')
+  : params.get('native') || (location.protocol === 'duckytwister:' ? 'ios' : '')
+export const nativeApp = ['android', 'windows', 'ios'].includes(native)
+declare const __DUCKY_ORIGIN__: string
+declare const __DUCKY_VERSION__: string
+export const version = __DUCKY_VERSION__
+export const production = __DUCKY_SERVER_WEB__ || Boolean(__DUCKY_ORIGIN__)
+export const defaultServer =
+  __DUCKY_ORIGIN__ ||
+  (nativeApp && location.protocol !== 'http:'
+    ? native === 'ios'
+      ? ''
+      : 'http://127.0.0.1:47831'
+    : new URL('.', location.href).href.replace(/\/$/, ''))
+const transient = new Map<string, string>()
+let transientPrefix = ''
 export const cache = {
+  privateSession(prefix = '') {
+    transient.clear()
+    transientPrefix = prefix
+  },
   get<T>(key: string, fallback: T): T {
     try {
+      if (transientPrefix && key.startsWith(transientPrefix)) {
+        const value = transient.get(key)
+        return value === undefined ? fallback : JSON.parse(value)
+      }
       const v = localStorage.getItem('duckytwister:' + key)
       return v !== null ? JSON.parse(v) : fallback
     } catch {
@@ -128,6 +286,10 @@ export const cache = {
   },
   set(key: string, value: unknown) {
     try {
+      if (transientPrefix && key.startsWith(transientPrefix)) {
+        transient.set(key, JSON.stringify(value))
+        return true
+      }
       localStorage.setItem('duckytwister:' + key, JSON.stringify(value))
       return true
     } catch {
@@ -135,6 +297,7 @@ export const cache = {
     }
   },
   remove(key: string) {
+    transient.delete(key)
     try {
       localStorage.removeItem('duckytwister:' + key)
     } catch {
@@ -147,19 +310,20 @@ export function normalizeServer(value: string) {
   try {
     url = new URL(value.trim())
   } catch {
-    throw new Error('请输入完整的服务地址')
+    throw new Error('服务配置异常，请更新应用')
   }
   if (
     url.protocol !== 'https:' &&
     !(url.protocol === 'http:' && ['localhost', '127.0.0.1', '[::1]'].includes(url.hostname))
   )
-    throw new Error('请使用 HTTPS 服务地址')
+    throw new Error('无法建立安全连接，请更新应用')
   if (native === 'android' && url.protocol === 'http:' && url.origin !== 'http://127.0.0.1:47831')
-    throw new Error('本地调试只支持 http://127.0.0.1:47831')
-  if (native === 'ios' && url.protocol !== 'https:') throw new Error('请使用 HTTPS 服务地址')
-  if (url.username || url.password || url.search || url.hash)
-    throw new Error('服务地址中不能带账号、密码或查询参数')
-  return url.href.replace(/\/+$/, '')
+    throw new Error('无法建立安全连接，请更新应用')
+  if (native === 'ios' && url.protocol !== 'https:') throw new Error('无法建立安全连接，请更新应用')
+  if (url.username || url.password || url.search || url.hash) throw new Error('服务配置异常，请更新应用')
+  const base = url.href.replace(/\/+$/, '')
+  if (base !== defaultServer) throw new Error('服务已变更，请重新登录')
+  return base
 }
 export function uuid() {
   if (crypto.randomUUID) return crypto.randomUUID()
@@ -223,13 +387,13 @@ export async function optimize(file: File, compact: boolean): Promise<Attachment
     ctx.drawImage(img, 0, 0, width, height)
     const encode = (type: string, quality: number) =>
       new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, type, quality))
-    let blob = await encode('image/webp', compact ? 0.68 : 0.83)
+    let blob = await encode('image/webp', compact ? 0.52 : 0.78)
     if (!blob || blob.type !== 'image/webp' || blob.size > 4 * 1024 ** 2) {
       // Some WebViews silently return PNG when the requested encoder is unavailable.
       ctx.globalCompositeOperation = 'destination-over'
       ctx.fillStyle = '#fff'
       ctx.fillRect(0, 0, width, height)
-      blob = await encode('image/jpeg', compact ? 0.7 : 0.82)
+      blob = await encode('image/jpeg', compact ? 0.56 : 0.78)
     }
     if (!blob || blob.size > 4 * 1024 ** 2) throw new Error('图片处理后仍大于 4 MB，请裁剪后再试')
     return {

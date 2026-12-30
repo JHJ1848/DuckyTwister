@@ -1,8 +1,9 @@
-import { useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { useBackground } from './visibility'
+import { createContext, useContext, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import type { ReactNode, ButtonHTMLAttributes } from 'react'
 import { ArrowLeft, Check, ChevronRight, Copy, ImageOff, LoaderCircle, Search, X } from 'lucide-react'
 import type { Client, Message, User } from './model'
-import { art, asset, copy, errorText } from './model'
+import { portrait, asset, copy, errorText } from './model'
 
 export function IconButton({
   label,
@@ -16,11 +17,35 @@ export function IconButton({
     </button>
   )
 }
+export const AvatarClient = createContext<Client | undefined>(undefined)
 export function Avatar({ user, size = 36 }: { user: User; size?: number }) {
+  const client = useContext(AvatarClient)
+  const hidden = useBackground()
+  const [custom, setCustom] = useState<{ key: string; url: string }>()
+  const { id, avatarVersion } = user
+  const key = id + ':' + avatarVersion
+  useEffect(() => {
+    if (hidden || !client || !avatarVersion) return
+    let live = true,
+      url = ''
+    client
+      .portrait(user)
+      .then((blob) => {
+        if (!live) return
+        url = URL.createObjectURL(blob)
+        setCustom({ key, url })
+      })
+      .catch(() => {})
+    return () => {
+      live = false
+      if (url) URL.revokeObjectURL(url)
+    }
+  }, [hidden, client, id, avatarVersion, key])
   return (
     <img
       className="avatar"
-      src={art('avatar', user.avatar)}
+      data-user={id}
+      src={custom?.key === key ? custom.url : portrait(user.avatar)}
       width={size}
       height={size}
       alt=""
@@ -28,12 +53,24 @@ export function Avatar({ user, size = 36 }: { user: User; size?: number }) {
     />
   )
 }
-export function Cover({ id, size = 48 }: { id: number; size?: number }) {
-  return <img className="cover" src={art('room', id)} width={size} height={size} alt="" draggable={false} />
-}
 export function Logo({ size = 38 }: { size?: number }) {
+  const theme = () => document.documentElement.dataset.theme === 'dark'
+  const [dark, setDark] = useState(theme)
+  useLayoutEffect(() => {
+    const watcher = new MutationObserver(() => setDark(theme()))
+    watcher.observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme'] })
+    setDark(theme())
+    return () => watcher.disconnect()
+  }, [])
   return (
-    <img className="logo" src={asset('duckytwister.svg')} alt="Ducky Twister" width={size} height={size} draggable={false} />
+    <img
+      className="logo"
+      src={asset(dark ? 'duckytwister-dark.svg' : 'duckytwister.svg')}
+      alt="Ducky Twister"
+      width={size}
+      height={size}
+      draggable={false}
+    />
   )
 }
 export const Spinner = () => <LoaderCircle aria-label="加载中" size={19} className="spin" />
@@ -149,33 +186,6 @@ export function Row({
     </button>
   )
 }
-export function ArtPicker({
-  value,
-  change,
-  rooms = false,
-}: {
-  value: number
-  change: (value: number) => void
-  rooms?: boolean
-}) {
-  return (
-    <div className={'picker ' + (rooms ? 'covers' : 'faces')}>
-      {Array.from({ length: rooms ? 10 : 12 }, (_, i) => (
-        <button
-          type="button"
-          key={i}
-          className={value === i ? 'chosen' : ''}
-          aria-pressed={value === i}
-          aria-label={(rooms ? '封面' : '头像') + (i + 1)}
-          onClick={() => change(i)}
-        >
-          <img src={art(rooms ? 'room' : 'avatar', i)} alt="" />
-          {value === i && <Check size={14} strokeWidth={3} />}
-        </button>
-      ))}
-    </div>
-  )
-}
 export function SearchField({
   value,
   change,
@@ -286,9 +296,10 @@ export function PhotoView({
   const [error, fail] = useState(false)
   const [tries, retry] = useState(0)
   const ref = useRef<HTMLButtonElement>(null)
+  const hidden = useBackground()
   const [visible, show] = useState(large)
   useEffect(() => {
-    if (visible) return
+    if (large || (visible && !message.animated)) return
     const element = ref.current!
     if (!window.IntersectionObserver) {
       show(true)
@@ -298,22 +309,25 @@ export function PhotoView({
       (entries) => {
         if (entries[0].isIntersecting) {
           show(true)
-          observer.disconnect()
-        }
+          if (!message.animated) observer.disconnect()
+        } else if (message.animated) show(false)
       },
-      { rootMargin: '180px' },
+      { rootMargin: message.animated ? '0px' : '180px' },
     )
     observer.observe(element)
     return () => observer.disconnect()
-  }, [visible])
+  }, [visible, large, message.animated])
   useEffect(() => {
-    if (!visible) return
+    if (!visible || hidden) {
+      setSrc('')
+      return
+    }
     let disposed = false,
       owned = ''
     fail(false)
     setSrc('')
     client
-      .photo(message, large)
+      .photo(message, large || !!message.stickerId)
       .then((value) => {
         if (disposed) return
         setSrc(typeof value === 'string' ? value : (owned = URL.createObjectURL(value)))
@@ -325,7 +339,7 @@ export function PhotoView({
       disposed = true
       if (owned) URL.revokeObjectURL(owned)
     }
-  }, [client, message.id, large, tries, visible])
+  }, [hidden, client, message.id, large, tries, visible])
   const ratio = message.image!.width / message.image!.height
   const width = Math.max(112, Math.min(376, Math.round(296 * ratio), message.image!.width))
   return (
@@ -333,7 +347,13 @@ export function PhotoView({
       type="button"
       ref={ref}
       className={'chat-photo ' + (large ? 'full' : '')}
-      style={large ? undefined : { width, aspectRatio: String(Math.max(0.55, Math.min(3.2, ratio))) }}
+      style={
+        large
+          ? undefined
+          : message.stickerId
+            ? { width: Math.min(148, 155 * ratio), aspectRatio: String(ratio) }
+            : { width, aspectRatio: String(Math.max(0.55, Math.min(3.2, ratio))) }
+      }
       aria-label={error ? '重试加载图片' : large ? '关闭大图' : '查看大图'}
       onClick={() => (error ? retry((n) => n + 1) : open?.())}
     >

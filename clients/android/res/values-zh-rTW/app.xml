@@ -1,0 +1,4 @@
+<resources>
+    <string name="app_name">太鳥轉轉轉</string>
+    <string name="picker_unavailable">無法開啟圖片選擇器</string>
+</resources>

@@ -1,7 +1,6 @@
 .primary,
 .secondary,
-.text-btn,
-.demo-hint {
+.text-btn {
   font-size: 14px;
   font-weight: 500;
   border-radius: 12px;
@@ -24,7 +23,7 @@
   filter: brightness(1.05);
 }
 .primary.destructive {
-  background: #c74643;
+  background: #353535;
   color: white;
 }
 .secondary {
@@ -39,12 +38,6 @@
 .text-btn:hover {
   text-decoration: underline;
   text-underline-offset: 4px;
-}
-.demo-hint {
-  background: var(--active);
-  color: var(--mint);
-  font-size: 13px;
-  padding-inline: 8px;
 }
 .dialog {
   padding: 0;
@@ -192,8 +185,7 @@
   background: var(--on-mint);
   transform: translateX(15px);
 }
-.profile-row,
-.server-label {
+.profile-row {
   border-radius: 14px;
   display: flex;
   align-items: center;
@@ -214,80 +206,14 @@
 .profile-row svg {
   color: var(--muted);
 }
-.identity {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 7px;
-  text-align: center;
-  overflow-wrap: anywhere;
-  padding: 3px 0;
-}
-.identity h3 {
-  font-size: 17px;
-  margin-top: 3px;
-  max-width: 100%;
-}
-.server-label {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) 34px;
-  grid-template-rows: auto 1fr;
-  gap: 5px 8px;
-  align-items: center;
-  justify-content: space-between;
-  padding: 12px 13px;
-}
-.server-label span,
 .app-version,
 .hint {
   color: var(--soft);
   font-size: 12px;
   line-height: 1.7;
 }
-.server-label code {
-  grid-column: 1;
-  word-break: break-all;
-  font-size: 13px;
-  user-select: all;
-  line-height: 1.5;
-}
-.server-label button {
-  grid-row: 1/3;
-  grid-column: 2;
-}
 .app-version {
   text-align: center;
-}
-.member-list {
-  display: grid;
-  gap: 13px;
-  padding-bottom: 4px;
-}
-.member-list > div {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-}
-.member-list b {
-  font-size: 14px;
-  font-weight: 500;
-  overflow-wrap: anywhere;
-}
-.member-list small {
-  font-size: 11px;
-  white-space: nowrap;
-  border-radius: 6px;
-  background: var(--input);
-  padding: 1px 6px;
-}
-.member-list span {
-  margin-left: auto;
-  white-space: nowrap;
-  font-size: 12px;
-  color: var(--soft);
-}
-.member-list .online {
-  color: var(--mint);
 }
 .error {
   color: var(--red);
@@ -298,25 +224,6 @@
   font-size: 14px;
   color: var(--muted);
   line-height: 1.85;
-}
-.tabs {
-  display: flex;
-  background: var(--input);
-  padding: 4px;
-  border-radius: 13px;
-  align-items: center;
-}
-.tabs button {
-  flex: 1;
-  font-size: 14px;
-  border-radius: 10px;
-  min-height: 37px;
-  color: var(--muted);
-}
-.tabs button[aria-pressed='true'] {
-  background: var(--panel);
-  color: var(--strong);
-  box-shadow: 0 2px 6px #03050a12;
 }
 .field {
   display: flex;
@@ -379,32 +286,6 @@
   color: var(--on-mint);
   width: 17px;
   height: 17px;
-}
-.picker.covers {
-  grid-template-columns: repeat(5, 1fr);
-}
-.covers button {
-  border-radius: 16px;
-}
-.covers img {
-  border-radius: 12px;
-}
-.invite {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  background: var(--input);
-  border-radius: 14px;
-  padding: 12px 14px;
-  gap: 4px;
-}
-.invite code {
-  font-size: clamp(16px, 4.5vw, 23px);
-  font-weight: 600;
-  letter-spacing: 0.045em;
-  color: var(--mint);
-  user-select: all;
-  overflow-wrap: anywhere;
 }
 .history-dialog {
   width: min(500px, calc(100vw - 36px));
@@ -482,13 +363,13 @@
   height: 100%;
   max-height: 100%;
   border: 0;
-  background: #080a0ded;
+  background: #0a0a0aed;
   box-shadow: none;
   border-radius: 0;
-  color: #f5f6f8;
+  color: #f6f6f6;
 }
 .lightbox::backdrop {
-  background: #0b0c0fe8;
+  background: #0c0c0ce8;
 }
 .lightbox .dialog-inner {
   padding: var(--top) var(--right) var(--bottom) var(--left);
@@ -518,10 +399,10 @@
   gap: 16px;
   padding: 8px 24px 12px;
   font-size: 13px;
-  color: #bec3cc;
+  color: #c3c3c3;
 }
 .photo-footer .text-btn {
-  color: #80e5bf;
+  color: #cdcdcd;
 }
 .toast {
   position: fixed;
@@ -573,7 +454,7 @@
   background: var(--panel);
 }
 .login-cover {
-  background: var(--input) url('/art/coast-small.webp') no-repeat 48% 50% / cover;
+  background: var(--input) url('/art/coast.webp') no-repeat 48% 50% / cover;
   min-height: 560px;
 }
 .login form {
@@ -641,9 +522,4 @@
 .login .primary {
   margin-top: 9px;
   min-height: 46px;
-}
-.login .sample {
-  margin: -8px auto;
-  color: var(--muted);
-  font-size: 13px;
 }

@@ -1,631 +1,403 @@
+import { brand, useLocale, t } from './i18n'
+import { BackgroundContext, useBackgroundService } from './Background'
+import { sendTray } from './visibility'
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { createRoot } from 'react-dom/client'
-import {
-  ArrowRight,
-  Bookmark,
-  ChevronRight,
-  Cloud,
-  Eye,
-  EyeOff,
-  MessageCircle,
-  MessageCircleMore,
-  Moon,
-  Pin,
-  Plus,
-  Search,
-  Settings,
-  Sun,
-  Users,
-} from 'lucide-react'
-import {
-  cache,
-  day,
-  defaultServer,
-  errorText,
-  excerpt,
-  nativeApp,
-  normalizeServer,
-  offlineReview,
-  params,
-} from './model'
-import type { Client, Member, Message, Session } from './model'
-import { enter, Remote, RequestError } from './remote'
-import { Preview } from './preview'
-import { Avatar, Cover, Empty, IconButton, Logo, SearchField, Spinner } from './ui'
+import { Bell, BellOff, CloudOff, Settings2 } from 'lucide-react'
+import { cache, defaultServer, errorText, normalizeServer, params, type Message, type Session } from './model'
+import { Remote, RequestError } from './remote'
+import { setWindowMode, WindowChrome } from './WindowChrome'
+import { Access } from './Access'
+import { Avatar, AvatarClient, IconButton, Logo, Spinner } from './ui'
 import { useRooms } from './useRooms'
-import type { Drafts } from './Composer'
 import { Conversation } from './Conversation'
-import { Panels, Lightbox, type Panel, type Prefs } from './Panels'
+import { Panels, Lightbox, OnlineList, type Panel, type Prefs } from './Panels'
+import { play, unlockAudio, installFeedback } from './sounds'
 import './style.css'
 import './panels.css'
 import './mobile.css'
+import './auth.css'
+import './plaza.css'
+import './safety.css'
+import './glass.css'
 
 let appearance: MessagePort | undefined
 if (location.origin === 'https://localhost' && params.get('native') === 'android') {
-  window.addEventListener('message', (event) => {
-    if (event.data !== 'duckytwister-appearance' || !event.ports[0]) return
+  window.addEventListener('message', (e) => {
+    if (e.data !== 'duckytwister-appearance' || !e.ports[0]) return
     appearance?.close()
-    appearance = event.ports[0]
-    appearance.postMessage(document.documentElement.dataset.theme || 'dark')
+    appearance = e.ports[0]
+    appearance.postMessage(document.documentElement.dataset.theme || 'light')
   })
 }
-
-function Login({
-  login,
-  preview,
-  issue,
-}: {
-  login: (session: Session) => void
-  preview: () => void
-  issue: string
-}) {
-  const [register, setMode] = useState(false),
-    [show, showPassword] = useState(false)
-  const [name, setName] = useState(''),
-    [password, setPassword] = useState(''),
-    [invite, setInvite] = useState('')
-  const [base, setBase] = useState(nativeApp ? cache.get<string>('base', defaultServer) : defaultServer)
-  const [gate, setGate] = useState('open')
-  const [error, setError] = useState(issue),
-    [working, setWorking] = useState(false)
-  const [edit, setEdit] = useState(!base)
-  useEffect(() => {
-    if (!base) return
-    const controller = new AbortController()
-    const timer = setTimeout(async () => {
-      try {
-        const addr = normalizeServer(base)
-        const response = await fetch(addr + '/api/health', {
-          signal: controller.signal,
-          cache: 'no-store',
-          credentials: 'omit',
-          redirect: 'error',
-        })
-        const result = await response.json()
-        if (!result.ok) return
-        setGate(result.registration)
-        if (result.registration === 'closed') setMode(false)
-      } catch {
-        /* Login gives a contextual error only after the user submits the form. */
-      }
-    }, 400)
-    return () => {
-      clearTimeout(timer)
-      controller.abort()
-    }
-  }, [base])
-  return (
-    <main className="login">
-      <div className="login-card">
-        <div className="login-cover" role="img" aria-label="晴空下，列车经过海边道口" />
-        <form
-          onSubmit={async (e) => {
-            e.preventDefault()
-            if (working) return
-            setError('')
-            setWorking(true)
-            try {
-              const session = await enter(base, register, {
-                name: name.trim(),
-                password,
-                avatar: crypto.getRandomValues(new Uint8Array(1))[0] % 12,
-                invite,
-              })
-              login(session)
-            } catch (e) {
-              if (e instanceof RequestError && e.code === 'INVITE_REQUIRED') setGate('invite')
-              if (e instanceof RequestError && e.code === 'CONNECTION' && nativeApp) setEdit(true)
-              setError(errorText(e))
-            } finally {
-              setWorking(false)
-            }
-          }}
-        >
-          <div className="wordmark">
-            <Logo size={36} />
-            <div className="brand-name"><h1>Ducky Twister</h1><small>太鸟转转转聊天室</small></div>
-          </div>
-          <div className="auth-heading">
-            <h2>{register ? '创建账号' : '登录'}</h2>
-            {gate !== 'closed' && (
-              <button
-                type="button"
-                className="text-btn"
-                disabled={working}
-                onClick={() => {
-                  setError('')
-                  setMode(!register)
-                }}
-              >
-                {register ? '已有账号，登录' : '注册账号'}
-                <ArrowRight size={15} />
-              </button>
-            )}
-          </div>
-          <label className="field">
-            昵称
-            <input
-              required
-              autoComplete="username"
-              name="username"
-              maxLength={40}
-              placeholder={register ? '2 至 20 个字符' : '输入昵称'}
-              value={name}
-              onChange={(e) => setName(e.target.value)}
-            />
-          </label>
-          <label className="field">
-            密码
-            <div className="password">
-              <input
-                required
-                autoComplete={register ? 'new-password' : 'current-password'}
-                name="password"
-                minLength={8}
-                maxLength={256}
-                type={show ? 'text' : 'password'}
-                placeholder={register ? '至少 8 个字符' : '输入密码'}
-                value={password}
-                onChange={(e) => setPassword(e.target.value)}
-              />
-              <IconButton label={show ? '隐藏密码' : '显示密码'} onClick={() => showPassword(!show)}>
-                {show ? <EyeOff size={18} /> : <Eye size={18} />}
-              </IconButton>
-            </div>
-          </label>
-          {register && gate === 'invite' && (
-            <label className="field">
-              注册口令
-              <input
-                required
-                type="password"
-                autoComplete="off"
-                value={invite}
-                onChange={(e) => setInvite(e.target.value)}
-                placeholder="由服务管理员提供"
-              />
-            </label>
-          )}
-          {nativeApp &&
-            (edit ? (
-              <label className="field">
-                服务地址
-                <input
-                  required
-                  type="url"
-                  placeholder="https://…"
-                  spellCheck={false}
-                  autoCapitalize="none"
-                  value={base}
-                  onChange={(e) => {
-                    setBase(e.target.value)
-                    setGate('open')
-                  }}
-                />
-              </label>
-            ) : (
-              <button className="address" type="button" onClick={() => setEdit(true)}>
-                <Cloud size={16} />
-                <span>{base}</span>
-                <ChevronRight size={16} />
-              </button>
-            ))}
-          {error && (
-            <p className="error" role="alert">
-              {error}
-            </p>
-          )}
-          <button className="primary" disabled={working}>
-            {working ? <Spinner /> : register ? '注册并进入' : '登录'}
-          </button>
-          <button type="button" className="text-btn sample" disabled={working} onClick={preview}>
-            先体验一下
-          </button>
-        </form>
-      </div>
-    </main>
-  )
+// Previously shared preview URLs enter the same authenticated app.
+if (params.has('preview')) {
+  const url = new URL(location.href)
+  url.searchParams.delete('preview')
+  history.replaceState({}, '', url)
 }
-
-type ChatProps = {
-  client: Client
+function Chat({
+  client,
+  expired,
+  logout,
+  notice,
+  prefs,
+}: {
+  client: Remote
   expired: () => void
   logout: () => void
   notice: (s: string) => void
   prefs: Prefs
-}
-function Chat({ client, expired, logout, notice, prefs }: ChatProps) {
+}) {
   const chat = useRooms(client, expired, notice)
-  const { rooms, active, me, loading, error, select, typing, pins } = chat
-  const [members, setMembers] = useState<Member[]>([])
-  const [filter, setFilter] = useState('')
-  const [onlyUnread, setOnlyUnread] = useState(false)
+  const { active, me, loading, error } = chat
   const [panel, setPanel] = useState<Panel>()
   const [photo, showPhoto] = useState<Message>()
-  const [jump, setJump] = useState<Message>()
-  const searchInput = useRef<HTMLInputElement>(null)
-  const drafts = useRef<Drafts>(new Map())
-  const [, rerender] = useState(0)
-  const draftChange = useCallback(() => rerender((n) => n + 1), [])
+  const [replyMessage, setReplyMessage] = useState<Message>()
+  const [jump, setJump] = useState<Pick<Message, 'roomId' | 'id'>>()
+  const locale = useLocale()
+  const bg = useBackgroundService({
+    chat,
+    logout,
+    settings: () => {
+      showPhoto(undefined)
+      setPanel('general')
+    },
+    jump: (m) => {
+      showPhoto(undefined)
+      setPanel(undefined)
+      setJump(m)
+    },
+  })
+  useLayoutEffect(() => setWindowMode('plaza'), [])
   const clearJump = useCallback(() => setJump(undefined), [])
-  const count = rooms.reduce((n, r) => n + r.unread, 0)
-  const filtered = rooms.filter(
-    (r) => (!onlyUnread || r.unread) && r.name.toLowerCase().includes(filter.trim().toLowerCase()),
-  )
-  const id = active?.id
-  const openSaved = () => setPanel('saved')
   useEffect(() => {
-    if (!id) return
-    let alive = true
-    void client
-      .info(id)
-      .then(({ members }) => {
-        if (alive) setMembers(members)
-      })
-      .catch(() => {})
+    document.title = (active?.unread ? '(' + active.unread + ') ' : '') + t('广场') + ' · ' + brand()
     return () => {
-      alive = false
+      document.title = brand()
     }
-  }, [client, id, chat.revision])
-  useLayoutEffect(() => {
-    setMembers([])
-  }, [id])
+  }, [active?.unread, locale])
   useEffect(() => {
-    document.title =
-      (count && !client.demo ? '(' + count + ') ' : '') + 'Ducky Twister' + (active ? ' · ' + active.name : '')
-    return () => {
-      document.title = 'Ducky Twister'
-    }
-  }, [count, active?.name, client])
-  useEffect(() => {
-    const key = (e: KeyboardEvent) => {
+    const search = (e: KeyboardEvent) => {
       if (document.querySelector('dialog[open]')) return
-      if (e.metaKey || e.ctrlKey) {
-        if (e.key.toLowerCase() === 'k') {
-          e.preventDefault()
-          if (matchMedia('(max-width:759px)').matches) select(0)
-          searchInput.current?.focus()
-        }
-        if (e.key.toLowerCase() === 'f' && id) {
-          e.preventDefault()
-          setPanel('search')
-        }
-      }
-      if (e.key === 'Escape' && filter) setFilter('')
-    }
-    const back = (e: Event) => {
-      if (e.defaultPrevented || document.querySelector('dialog[open],.emoji-pop')) return
-      if (id && matchMedia('(max-width:759px)').matches) {
-        select(0)
+      if ((e.ctrlKey || e.metaKey) && ['k', 'f'].includes(e.key.toLowerCase()) && active) {
         e.preventDefault()
-      } else if (filter) {
-        setFilter('')
-        e.preventDefault()
+        setPanel('search')
       }
     }
-    window.addEventListener('keydown', key)
-    window.addEventListener('duckytwister-back', back)
-    return () => {
-      window.removeEventListener('keydown', key)
-      window.removeEventListener('duckytwister-back', back)
-    }
-  }, [select, filter, id])
-  const showList = () => {
-    if (matchMedia('(max-width:759px)').matches) select(0)
-    setOnlyUnread(false)
-    setFilter('')
-  }
-  const badge = (num: number) => <span className="badge">{num > 99 ? '99+' : num}</span>
+    window.addEventListener('keydown', search)
+    return () => window.removeEventListener('keydown', search)
+  }, [active?.id])
+  useLayoutEffect(() => {
+    showPhoto(undefined)
+    setJump(undefined)
+    setReplyMessage(undefined)
+    setPanel((p) => (p === 'replies' ? undefined : p))
+  }, [chat.revision])
+  useEffect(() => {
+    if (photo && chat.recalled.has(photo.id)) showPhoto(undefined)
+  }, [chat.recalled, photo])
   return (
-    <main className={'shell' + (active ? ' has-room' : '') + (client.demo ? ' demo' : '')}>
-      <nav className="rail" aria-label="主导航">
-        <div className="rail-brand" title="Ducky Twister（太鸟转转转聊天室）">
-          <Logo size={39} />
-        </div>
-        <IconButton label="聊天室" className="rail-current" onClick={showList}>
-          <MessageCircleMore strokeWidth={2.1} />
-          <span>聊天室</span>
-        </IconButton>
-        <IconButton label="我的收藏" onClick={openSaved}>
-          <Bookmark />
-          <span>收藏</span>
-        </IconButton>
-        <div className="rail-bottom">
-          <IconButton
-            label={prefs.dark ? '浅色模式' : '深色模式'}
-            className="theme-control"
-            onClick={prefs.theme}
-          >
-            {prefs.dark ? <Sun /> : <Moon />}
-          </IconButton>
-          <IconButton label="设置" onClick={() => setPanel('settings')}>
-            <Settings />
-            <span>设置</span>
-          </IconButton>
-          <button
-            className="profile"
-            onClick={() => setPanel('profile')}
-            title={me.name + ' · 更换头像'}
-            aria-label="我的头像"
-          >
-            <Avatar user={me} size={38} />
-            <i className={chat.status === 'up' ? 'online' : ''} />
-          </button>
-        </div>
-      </nav>
-      <aside className="room-sidebar">
-        <header className="side-heading">
-          <button
-            className="mobile-only mobile-profile"
-            onClick={() => setPanel('profile')}
-            aria-label="更换头像"
-          >
-            <Avatar user={me} size={36} />
-          </button>
-          <h1>聊天室</h1>
-          <IconButton className="create-room" label="创建或加入房间" onClick={() => setPanel('new')}>
-            <Plus size={22} />
-          </IconButton>
-        </header>
-        <div className="filter">
-          <SearchField
-            value={filter}
-            change={setFilter}
-            inputRef={searchInput}
-            placeholder="搜索房间"
-            shortcut={<kbd>Ctrl K</kbd>}
-          />
-        </div>
-        <div className="filter-tabs" role="group" aria-label="房间筛选">
-          <button aria-pressed={!onlyUnread} onClick={() => setOnlyUnread(false)}>
-            全部
-          </button>
-          <button aria-pressed={onlyUnread} onClick={() => setOnlyUnread(true)}>
-            未读{count > 0 && <span>{count > 99 ? '99+' : count}</span>}
-          </button>
-        </div>
-        <div className="room-list">
-          {loading ? (
-            <div className="loading">
-              <Spinner />
-            </div>
-          ) : !rooms.length && error ? (
-            <Empty icon={<Cloud />} title={error}>
-              <button className="text-btn" onClick={() => void chat.refresh()}>
-                重试
+    <BackgroundContext.Provider value={bg}>
+      <AvatarClient.Provider value={client}>
+        <main className="shell" data-connection={chat.status}>
+          <aside className="roster">
+            <header className="club-brand">
+              <Logo size={36} />
+              <h1>{brand()}</h1>
+            </header>
+            <OnlineList chat={chat} />
+            <footer>
+              <button className="my-profile" aria-label="个人资料" onClick={() => setPanel('profile')}>
+                <Avatar user={me} size={38} />
+                <b>{me.name}</b>
               </button>
-            </Empty>
+              <IconButton
+                label={prefs.notifications ? '关闭消息提示音' : '开启消息提示音'}
+                onClick={prefs.alerts}
+              >
+                {prefs.notifications ? <Bell /> : <BellOff />}
+              </IconButton>
+              <IconButton label="设置" onClick={() => setPanel('settings')}>
+                <Settings2 />
+              </IconButton>
+            </footer>
+          </aside>
+          {active ? (
+            <Conversation
+              key={active.id}
+              chat={chat}
+              compact={prefs.compact}
+              replies={(m) => {
+                setReplyMessage(m)
+                setPanel('replies')
+              }}
+              panel={setPanel}
+              showPhoto={showPhoto}
+              jump={jump}
+              clearJump={clearJump}
+            />
           ) : (
-            filtered.map((r) => {
-              const last = r.lastMessage,
-                pinned = pins.includes(r.id),
-                lastAt = last?.createdAt || r.createdAt
-              const draft = drafts.current.get(r.id)
-              return (
-                <button
-                  key={r.id}
-                  className={'room' + (r.id === id ? ' current' : '')}
-                  onClick={() => select(r.id)}
-                  aria-current={r.id === id ? 'true' : undefined}
-                >
-                  <Cover id={r.cover} />
-                  <span className="room-lines">
-                    <span className="room-title">
-                      <b>{r.name}</b>
-                      {pinned && <Pin size={12} fill="currentColor" strokeWidth={1.4} />}
-                      <time>{day(lastAt, true)}</time>
-                    </span>
-                    <span className="room-last">
-                      <span>
-                        {typing[r.id] ? (
-                          <em>{typing[r.id].name} 正在输入…</em>
-                        ) : draft && r.id !== id ? (
-                          <>
-                            <em>[草稿] </em>
-                            {draft.text || '图片'}
-                          </>
-                        ) : last ? (
-                          (last.user.id !== me.id ? last.user.name + '：' : '') + excerpt(last)
-                        ) : (
-                          '还没有消息'
-                        )}
-                      </span>
-                      {!!r.unread && badge(r.unread)}
-                    </span>
-                  </span>
-                </button>
-              )
-            })
-          )}
-          {!loading && !error && !filtered.length && (
-            <Empty
-              icon={filter ? <Search /> : <MessageCircle />}
-              title={filter ? '没有匹配的房间' : onlyUnread ? '没有未读消息' : '还没有房间'}
-            >
-              {!onlyUnread && !filter && (
-                <button className="text-btn" onClick={() => setPanel('new')}>
-                  创建或加入房间
-                </button>
-              )}
-            </Empty>
-          )}
-        </div>
-        {client.demo && (
-          <button className="connect-line" onClick={() => setPanel('connect')}>
-            <Cloud size={16} />
-            <span>本机预览</span>
-            <b>{offlineReview ? '预览说明' : '连接服务'}</b>
-            <ChevronRight size={14} />
-          </button>
-        )}
-      </aside>
-      {active ? (
-        <Conversation
-          key={active.id}
-          chat={chat}
-          members={members}
-          drafts={drafts.current}
-          compact={prefs.compact}
-          panel={setPanel}
-          showPhoto={showPhoto}
-          demoConnect={() => setPanel('connect')}
-          draftChange={draftChange}
-          jump={jump}
-          clearJump={clearJump}
-        />
-      ) : (
-        <section className="blank">
-          {loading ? (
-            <Spinner />
-          ) : (
-            <>
-              <Logo size={68} />
-              <h2>{rooms.length ? '选择一个房间' : '开始聊天'}</h2>
-              {!rooms.length && !error && (
-                <div>
-                  <button className="primary" onClick={() => setPanel('new')}>
-                    <Plus />
-                    创建房间
+            <section className="blank">
+              {loading ? (
+                <Spinner />
+              ) : (
+                <>
+                  <CloudOff />
+                  <p>{error || '连接中断'}</p>
+                  <button
+                    className="text-btn"
+                    onClick={() => {
+                      chat.link.current?.retry()
+                      void chat.refresh()
+                    }}
+                  >
+                    重新连接
                   </button>
-                  <button className="secondary" onClick={() => setPanel('join')}>
-                    <Users />
-                    加入房间
+                  <button className="text-btn" onClick={logout}>
+                    切换账号
                   </button>
-                </div>
+                </>
               )}
-            </>
+            </section>
           )}
-        </section>
-      )}
-      {panel && (
-        <Panels
-          key={panel}
-          chat={chat}
-          panel={panel}
-          setPanel={setPanel}
-          members={members}
-          prefs={prefs}
-          logout={logout}
-          jump={(m) => {
-            setPanel(undefined)
-            select(m.roomId)
-            setJump(m)
-          }}
-          showPhoto={showPhoto}
-        />
-      )}
-      {photo && <Lightbox chat={chat} message={photo} close={() => showPhoto(undefined)} />}
-    </main>
+          {panel && (
+            <Panels
+              key={panel}
+              chat={chat}
+              replyMessage={replyMessage}
+              panel={panel}
+              setPanel={setPanel}
+              prefs={prefs}
+              logout={logout}
+              jump={(m) => {
+                setPanel(undefined)
+                setJump(m)
+              }}
+              showPhoto={showPhoto}
+            />
+          )}
+          {photo && !chat.recalled.has(photo.id) && (
+            <Lightbox chat={chat} message={photo} close={() => showPhoto(undefined)} />
+          )}
+        </main>
+      </AvatarClient.Provider>
+    </BackgroundContext.Provider>
   )
 }
 
-function initialClient() {
-  const session = cache.get<Session | null>('session', null)
-  if (offlineReview || params.has('preview') || (nativeApp && !session && !cache.get('live', false)))
-    return new Preview()
-  if (session) {
-    try {
-      return new Remote(session)
-    } catch {
-      cache.remove('session')
-    }
+function cachedSession() {
+  cache.remove('base')
+  const value = cache.get<Session | null>('session', null)
+  if (!value?.token || !value.user?.id) return
+  try {
+    // Never present a credential to a host selected by a previous build.
+    if (normalizeServer(value.base) !== defaultServer) throw Error()
+    const session = { ...value, base: defaultServer }
+    return { remote: new Remote(session), session }
+  } catch {
+    cache.remove('session')
+    return
   }
-  return undefined
 }
 function App() {
-  const [client, setClient] = useState<Client | undefined>(initialClient)
-  const [dark, setDark] = useState(() =>
-    params.has('theme') ? params.get('theme') === 'dark' : cache.get('dark', true),
+  const locale = useLocale()
+  const [client, setClient] = useState<Remote>()
+  useEffect(() => {
+    if (!client) {
+      document.title = brand()
+      sendTray('state', {
+        lang: locale,
+        account: '',
+        online: false,
+        unread: 0,
+        notifications: true,
+        dnd: false,
+      })
+    }
+  }, [client, locale])
+  const [pending, resume] = useState(cachedSession)
+  const [incomplete, complete] = useState<Session>()
+  const [dark, toggle] = useState(() =>
+    params.has('theme') ? params.get('theme') === 'dark' : cache.get('dark', false),
   )
-  const [compact, setCompact] = useState(cache.get('compact', false))
+  const [compact, compress] = useState(cache.get('compact', false))
+  const [notifications, alert] = useState(cache.get('notifications', true))
+  const [mentions, setMentions] = useState(cache.get('mentions', true))
+  const [effects, fx] = useState(cache.get('effects', true))
   const [issue, setIssue] = useState('')
+  const [retry, again] = useState(0)
   const [toast, setToast] = useState('')
   const timeout = useRef(0)
   const notice = useCallback((text: string) => {
     clearTimeout(timeout.current)
     setToast(text)
-    timeout.current = window.setTimeout(() => setToast(''), 2400)
+    timeout.current = window.setTimeout(() => setToast(''), 2200)
   }, [])
   const prefs: Prefs = {
     dark,
     compact,
+    notifications,
+    effects,
+    mentions,
+    mentionAlerts: () => {
+      cache.set('mentions', !mentions)
+      setMentions(!mentions)
+      if (!mentions) {
+        unlockAudio()
+        play('mention')
+      }
+    },
     theme: () => {
       cache.set('dark', !dark)
-      setDark(!dark)
+      toggle(!dark)
     },
     dataSaver: () => {
       cache.set('compact', !compact)
-      setCompact(!compact)
+      compress(!compact)
+    },
+    alerts: () => {
+      cache.set('notifications', !notifications)
+      alert(!notifications)
+      if (!notifications) {
+        unlockAudio()
+        play('incoming')
+      }
+    },
+    sounds: () => {
+      cache.set('effects', !effects)
+      fx(!effects)
+      if (!effects) {
+        unlockAudio()
+        play('tap')
+      }
     },
   }
   useLayoutEffect(() => {
     document.documentElement.dataset.theme = dark ? 'dark' : 'light'
     appearance?.postMessage(dark ? 'dark' : 'light')
-    document.querySelector('meta[name=theme-color]')?.setAttribute('content', dark ? '#191b1f' : '#f6f7f8')
-    if (offlineReview) window.parent.postMessage({ duckytwisterTheme: dark ? 'dark' : 'light' }, '*')
+    document.querySelector('meta[name=theme-color]')?.setAttribute('content', dark ? '#171717' : '#ffffff')
   }, [dark])
   useEffect(() => {
-    if (!offlineReview) return
-    const change = (e: MessageEvent) => {
-      if (e.source === window.parent && e.data === 'duckytwister-theme') setDark((old) => !old)
-    }
-    window.addEventListener('message', change)
-    return () => window.removeEventListener('message', change)
-  }, [])
-  useEffect(() => {
+    const stopFeedback = installFeedback()
     const viewport = window.visualViewport
-    if (!viewport) return
     const resize = () => {
-      if (Math.abs(viewport.scale - 1) > 0.02) return
+      if (!viewport || Math.abs(viewport.scale - 1) > 0.02) return
       document.documentElement.style.setProperty('--app-height', Math.round(viewport.height) + 'px')
       document.documentElement.style.setProperty('--app-y', Math.round(viewport.offsetTop) + 'px')
     }
     resize()
-    viewport.addEventListener('resize', resize)
-    viewport.addEventListener('scroll', resize)
+    viewport?.addEventListener('resize', resize)
+    viewport?.addEventListener('scroll', resize)
     return () => {
-      viewport.removeEventListener('resize', resize)
-      viewport.removeEventListener('scroll', resize)
+      stopFeedback()
+      viewport?.removeEventListener('resize', resize)
+      viewport?.removeEventListener('scroll', resize)
     }
   }, [])
   const clear = useCallback(() => {
-    if (client && !client.demo) cache.remove(client.key + 'saved')
+    for (const remote of [client, pending?.remote]) {
+      if (remote) {
+        cache.remove(remote.key + 'saved')
+        cache.remove(remote.key + 'draft')
+        cache.remove(remote.key + 'outbox')
+        cache.remove(remote.key + 'recent-searches')
+        cache.remove(remote.key + 'recentEmoji')
+        cache.remove(remote.key + 'emojiTab')
+      }
+    }
     cache.remove('session')
-    cache.set('live', true)
+    cache.privateSession()
+    resume(undefined)
+    complete(undefined)
     setClient(undefined)
-  }, [client])
+    setToast('')
+  }, [client, pending])
   const expired = useCallback(() => {
     setIssue('登录已过期，请重新登录')
     clear()
   }, [clear])
   const logout = useCallback(() => {
-    if (!client) return
     setIssue('')
-    if (client.demo) {
-      const url = new URL(location.href)
-      url.searchParams.delete('preview')
-      try {
-        history.replaceState({}, '', url)
-      } catch {
-        /* custom native origin */
-      }
-      const session = cache.get<Session | null>('session', null)
-      setClient(session ? new Remote(session) : undefined)
-      cache.set('live', true)
-      return
-    }
-    void client.logout().catch(() => setIssue('已退出本机。服务连接中断，未能撤销远端会话。'))
+    const remote = client || pending?.remote || (incomplete ? new Remote(incomplete) : undefined)
+    void remote?.logout().catch(() => notice('已退出本机，暂时无法撤销远端会话'))
     clear()
-  }, [client, clear])
-  function login(session: Session) {
-    if (!cache.set('session', session)) notice('当前设备无法保存登录状态')
-    cache.set('base', session.base)
-    setClient(new Remote(session))
-  }
+  }, [client, pending, incomplete, clear, notice])
+  const login = useCallback(
+    (session: Session, remember = true) => {
+      const { user, base, token } = session
+      cache.set('remember', remember)
+      cache.remove('session')
+      const current = new Remote(session)
+      cache.privateSession(remember ? '' : current.key)
+      if (remember && !cache.set('session', { base, token, user: { id: user.id } }))
+        notice('当前设备无法保存登录状态')
+      setIssue('')
+      resume(undefined)
+      if (!user.gender || user.needsEmail || user.name.includes('@')) {
+        complete({ ...session, remember })
+        return
+      }
+      complete(undefined)
+      setClient(current)
+    },
+    [notice],
+  )
+  useEffect(() => {
+    if (cache.get('remember', true)) return
+    const remote = client || (incomplete ? new Remote(incomplete) : undefined)
+    if (!remote) return
+    const leave = (event: PageTransitionEvent) => {
+      if (!event.persisted) void remote.logout().catch(() => {})
+    }
+    window.addEventListener('pagehide', leave)
+    return () => window.removeEventListener('pagehide', leave)
+  }, [client, incomplete])
+  useEffect(() => {
+    if (!pending) return
+    let live = true
+    const { session, remote } = pending
+    remote
+      .me()
+      .then((user) => {
+        if (live) login({ ...session, user })
+      })
+      .catch((e) => {
+        if (!live) return
+        if (e instanceof RequestError && e.status === 401) expired()
+        else setIssue(errorText(e))
+      })
+    return () => {
+      live = false
+    }
+  }, [pending, retry, expired, login])
   return (
     <>
-      {client ? (
+      <WindowChrome />
+      {pending ? (
+        <main className="blank restore">
+          {issue ? (
+            <>
+              <p>{issue}</p>
+              <button
+                className="text-btn"
+                onClick={() => {
+                  setIssue('')
+                  again((r) => r + 1)
+                }}
+              >
+                重试
+              </button>
+              <button className="text-btn" onClick={logout}>
+                切换账号
+              </button>
+            </>
+          ) : (
+            <Spinner />
+          )}
+        </main>
+      ) : client ? (
         <Chat
           key={client.key}
           client={client}
@@ -635,7 +407,13 @@ function App() {
           notice={notice}
         />
       ) : (
-        <Login issue={issue} login={login} preview={() => setClient(new Preview())} />
+        <Access
+          key={incomplete?.user.id || 0}
+          existing={incomplete}
+          issue={issue}
+          login={login}
+          cancel={logout}
+        />
       )}
       {toast &&
         createPortal(

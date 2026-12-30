@@ -1,16 +1,68 @@
 param(
     [switch]$NoInstaller,
-    [switch]$AllowMissingSite
+    [switch]$AllowMissingSite,
+    [switch]$NativeOnly,
+    [switch]$Isolated,
+    [string]$SigningScript
 )
 
 $ErrorActionPreference = 'Stop'
 $client = (Get-Item -LiteralPath $PSScriptRoot).FullName.TrimEnd('\')
 $duckytwister = (Resolve-Path -LiteralPath (Join-Path $client '..\..')).Path.TrimEnd('\')
 $site = Join-Path $duckytwister 'dist'
-$publish = Join-Path $client 'out\publish'
-$stage = Join-Path $client 'out\stage'
-$stageList = Join-Path $client 'out\stage-files.nsh'
-$artifact = Join-Path $duckytwister 'artifacts\windows'
+$out = Join-Path $client $(if ($Isolated) { 'out\isolated' } else { 'out' })
+$publish = Join-Path $out 'publish'
+$stage = Join-Path $out 'stage'
+$helper = Join-Path $out 'helper'
+$build = Join-Path $out 'build'
+$artifact = if ($Isolated) { Join-Path $out 'windows' } else { Join-Path $duckytwister 'artifacts\windows' }
+
+function Invoke-PrivateSigner([string]$Target) {
+    if (-not $SigningScript) { return }
+    $script = (Get-Item -LiteralPath $SigningScript).FullName
+    if ($script.StartsWith($duckytwister + '\', [StringComparison]::OrdinalIgnoreCase) -or
+        [IO.Path]::GetExtension($script) -ne '.ps1') {
+        throw '签名脚本必须是仓库外的私有 PowerShell 脚本。'
+    }
+    & $script $Target
+    if ((Get-AuthenticodeSignature -LiteralPath $Target).Status -ne 'Valid') {
+        throw "Authenticode 校验未通过：$Target"
+    }
+}
+
+function Assert-Site([string]$Path) {
+    foreach ($entry in Get-ChildItem -LiteralPath $Path -Recurse -Force) {
+        $name = [IO.Path]::GetRelativePath($Path, $entry.FullName)
+        if ($entry.LinkType -or $name -match '(^|\\)(\.|private(\\|$)|data(\\|$)|mailbox(\\|$))') {
+            throw "拒绝打包隐藏、私有或重定向路径：$name"
+        }
+        if (-not $entry.PSIsContainer -and $name -cne 'build.json' -and
+            $entry.Extension -notin @('.js','.css','.html','.webmanifest','.webp','.svg','.png','.txt','.woff2','.jpg','.avif','.gif','.mp3','.wav','.ico')) {
+            throw "拒绝打包未知网页文件：$name"
+        }
+    }
+    $metadata = Join-Path $Path 'build.json'
+    if (-not (Test-Path -LiteralPath $metadata -PathType Leaf)) {
+        if ($Isolated) { Write-Warning '仅隔离回归允许缺少 build.json 的历史前端。'; return }
+        throw '请先构建 0.4.0 的 dist/build.json。'
+    }
+    $json = Get-Content -LiteralPath $metadata -Raw
+    $info = $json | ConvertFrom-Json -AsHashtable
+    if ($info.version -cne '0.4.0' -or $info.channel -cnotin @('preview', 'candidate', 'release') -or
+        $info.origin -isnot [string] -or $info.Count -ne 3 -or
+        $json.Trim() -cne (ConvertTo-Json -InputObject $info -Compress)) {
+        throw 'dist/build.json 的版本或字段不符合要求。'
+    }
+    if ($info.channel -in @('candidate', 'release')) {
+        $uri = [Uri]$info.origin
+        if ($uri.Scheme -ne 'https' -or $uri.HostNameType -ne 'Dns' -or $uri.Host -notlike '*.*' -or
+            $uri.UserInfo -or $info.origin -cnotin @($uri.GetLeftPart([UriPartial]::Authority), ($uri.GetLeftPart([UriPartial]::Authority) + '/ducky')) -or
+            $uri.Host -match '(^|\.)(localhost|local|internal|invalid|test|example|example\.(org|net|com))$') {
+            throw '正式通道只允许公开的 HTTPS 域名。'
+        }
+        if ($info.channel -eq 'release' -and -not $SigningScript) { throw '正式通道需要仓库外的私有签名脚本 -SigningScript。' }
+    } elseif ($info.origin -cne '') { throw '内测通道不应携带上线地址。' }
+}
 
 function Get-FullPath([string]$Path) {
     return [System.IO.Path]::GetFullPath($Path).TrimEnd('\')
@@ -35,27 +87,20 @@ function Remove-OwnedBuildDirectory([string]$Path) {
     Remove-Item -LiteralPath $item.FullName -Recurse -Force
 }
 
-function Escape-NsisPath([string]$Path) {
-    if ($Path.Contains('"') -or $Path.Contains([char]13) -or $Path.Contains([char]10)) {
-        throw "Windows 文件名无法安全写入 NSIS 清单：$Path"
-    }
-    return $Path.Replace('$', '$$')
-}
-
-if (-not (Test-Path -LiteralPath (Join-Path $site 'index.html'))) {
+if (-not $NativeOnly -and -not (Test-Path -LiteralPath (Join-Path $site 'index.html'))) {
     if (-not $AllowMissingSite) { throw "找不到 $site\index.html。前端 dist 就绪后再打内测包。" }
     Write-Warning '尚无 duckytwister/dist/index.html；仅编译原生壳，不会生成可安装包。'
 }
 
 Remove-OwnedBuildDirectory $publish
-dotnet restore (Join-Path $client 'DuckyTwister.Windows.csproj') -r win-x64 -p:NuGetAudit=false
+dotnet restore (Join-Path $client 'DuckyTwister.Windows.csproj') -r win-x64 -p:NuGetAudit=false --artifacts-path $build
 if ($LASTEXITCODE -ne 0) { throw 'dotnet restore 失败。' }
 $publishArguments = @(
     'publish',
     (Join-Path $client 'DuckyTwister.Windows.csproj'),
     '-c', 'Release',
     '-r', 'win-x64',
-    '--no-restore',
+    '--no-restore', '--artifacts-path', $build,
     '-p:DebugType=none',
     '-p:DebugSymbols=false',
     '-p:GenerateDocumentationFile=false',
@@ -65,8 +110,14 @@ $publishArguments = @(
 & dotnet @publishArguments
 if ($LASTEXITCODE -ne 0) { throw 'dotnet publish 失败。' }
 
+if ($NativeOnly) {
+    Write-Host "已仅编译 Windows 原生壳：$publish"
+    return
+}
+
 if (-not (Test-Path -LiteralPath (Join-Path $site 'index.html'))) { return }
 
+Assert-Site $site
 Remove-OwnedBuildDirectory $stage
 New-Item -ItemType Directory -Path (Join-Path $stage 'site') -Force | Out-Null
 
@@ -85,7 +136,7 @@ foreach ($file in $publishFiles) {
 Get-ChildItem -LiteralPath $site -Force | Copy-Item -Destination (Join-Path $stage 'site') -Recurse -Force
 
 # Ship the distribution notices for the WebView2 assemblies and native loader.
-$assets = Get-Content -LiteralPath (Join-Path $client 'obj\project.assets.json') -Raw | ConvertFrom-Json -AsHashtable
+$assets = Get-Content -LiteralPath (Join-Path $build 'obj\DuckyTwister.Windows\project.assets.json') -Raw | ConvertFrom-Json -AsHashtable
 $webViewPackage = @($assets.libraries.Keys | Where-Object { $_ -like 'Microsoft.Web.WebView2/*' })
 if ($webViewPackage.Count -ne 1) { throw '无法定位 WebView2 依赖。' }
 $packageDir = $assets.packageFolders.Keys | ForEach-Object {
@@ -96,57 +147,17 @@ $notices = @($webViewPackage[0], (Get-Content -LiteralPath (Join-Path $packageDi
     (Get-Content -LiteralPath (Join-Path $packageDir 'NOTICE.txt') -Raw))
 Set-Content -LiteralPath (Join-Path $stage 'WebView2-NOTICES.txt') -Encoding utf8 -Value $notices
 
-$stageFiles = @(Get-ChildItem -LiteralPath $stage -File -Recurse | Sort-Object FullName)
-$stageDirectories = @(Get-ChildItem -LiteralPath $stage -Directory -Recurse | Sort-Object {
-    $_.FullName.Length
-} -Descending)
-$lines = [System.Collections.Generic.List[string]]::new()
-$lines.Add('!macro InstallPayload')
-foreach ($file in $stageFiles) {
-    $relative = [System.IO.Path]::GetRelativePath($stage, $file.FullName)
-    $parent = Split-Path -Parent $relative
-    $relativeNsis = Escape-NsisPath $relative
-    if ([string]::IsNullOrEmpty($parent)) {
-        $lines.Add('  SetOutPath "$INSTDIR"')
-    } else {
-        $lines.Add(('  SetOutPath "$INSTDIR\{0}"' -f (Escape-NsisPath $parent)))
-    }
-    $lines.Add('  File "${STAGE}\' + $relativeNsis + '"')
-}
-$lines.Add('!macroend')
-$lines.Add('')
-$lines.Add('!macro CheckUninstallPaths')
-$lines.Add('  !insertmacro CheckFolder "$INSTDIR"')
-foreach ($directory in $stageDirectories) {
-    $relative = [System.IO.Path]::GetRelativePath($stage, $directory.FullName)
-    $lines.Add(('  !insertmacro CheckFolder "$INSTDIR\{0}"' -f (Escape-NsisPath $relative)))
-}
-foreach ($file in $stageFiles) {
-    $relative = [System.IO.Path]::GetRelativePath($stage, $file.FullName)
-    $lines.Add(('  !insertmacro CheckDeleteAccess "$INSTDIR\{0}"' -f (Escape-NsisPath $relative)))
-}
-$lines.Add('!macroend')
-$lines.Add('!macro UninstallPayload')
-foreach ($file in $stageFiles) {
-    $relative = [System.IO.Path]::GetRelativePath($stage, $file.FullName)
-    if ($relative -eq 'DuckyTwister.exe') { continue }
-    $lines.Add(('  Delete "$INSTDIR\{0}"' -f (Escape-NsisPath $relative)))
-    $lines.Add(('  IfFileExists "$INSTDIR\{0}" uninstall_busy' -f (Escape-NsisPath $relative)))
-}
-$lines.Add('!macroend')
-$lines.Add('!macro RemoveEmptyDirs')
-foreach ($directory in $stageDirectories) {
-    $relative = [System.IO.Path]::GetRelativePath($stage, $directory.FullName)
-    $lines.Add(('  RMDir "$INSTDIR\{0}"' -f (Escape-NsisPath $relative)))
-}
-$lines.Add('!macroend')
-[System.IO.File]::WriteAllLines($stageList, $lines, [System.Text.UTF8Encoding]::new($false))
-
-New-Item -ItemType Directory -Path $artifact -Force | Out-Null
+Invoke-PrivateSigner (Join-Path $stage 'DuckyTwister.exe')
 if ($NoInstaller) {
     Write-Host "已准备可运行文件和本地网页：$stage"
     return
 }
+
+Remove-OwnedBuildDirectory $helper
+dotnet publish (Join-Path $client 'Setup\Deployment.csproj') -c Release --artifacts-path $build -o $helper -p:NuGetAudit=false
+if ($LASTEXITCODE -ne 0) { throw '安装辅助程序编译失败。' }
+Invoke-PrivateSigner (Join-Path $helper 'Deployment.exe')
+New-Item -ItemType Directory -Path $artifact -Force | Out-Null
 
 $nsisCandidates = @(
     (Join-Path $client 'tools\nsis\makensis.exe'),
@@ -164,20 +175,27 @@ if ($nsisCommand) {
 }
 if (-not $nsisPath) { throw '找不到 NSIS makensis.exe（PATH、windows/tools 或标准安装目录）。' }
 
+$candidate = (Test-Path -LiteralPath (Join-Path $stage 'site\build.json')) -and
+    (Get-Content -LiteralPath (Join-Path $stage 'site\build.json') -Raw | ConvertFrom-Json).channel -eq 'candidate'
+$installerName = if ($candidate) { 'Ducky Twister-0.4.0-windows-x64-r4.exe' } else { 'Ducky Twister-0.4.0-windows-x64.exe' }
 $nsisArguments = @(
+    '/INPUTCHARSET', 'UTF8',
     "/DCLIENT=$client",
     "/DSTAGE=$stage",
-    "/DFILELIST=$stageList",
-    "/DARTIFACT=$artifact",
-    (Join-Path $client 'installer.nsi')
+    "/DHELPER=$helper",
+    "/DARTIFACT=$artifact"
 )
+if ($candidate) { $nsisArguments += '/DCANDIDATE_R4' }
+$nsisArguments += (Join-Path $client 'installer.nsi')
 & $nsisPath @nsisArguments
 if ($LASTEXITCODE -ne 0) { throw 'NSIS 打包失败。' }
 
-$installer = Join-Path $artifact 'Ducky Twister-0.1.0-windows-x64.exe'
+$installer = Join-Path $artifact $installerName
 if (-not (Test-Path -LiteralPath $installer)) { throw "NSIS 未生成安装包：$installer" }
+Invoke-PrivateSigner $installer
+if (-not $SigningScript) { Write-Warning '未指定私有签名脚本，本次生成未签名内测包。' }
 $installerSize = [math]::Round((Get-Item -LiteralPath $installer).Length / 1MB, 2)
-$portable = Join-Path $artifact 'Ducky Twister-0.1.0-windows-x64-portable.zip'
+$portable = Join-Path $artifact 'Ducky Twister-0.4.0-windows-x64-portable.zip'
 Compress-Archive -Path (Join-Path $stage '*') -DestinationPath $portable -CompressionLevel Optimal -Force
 Write-Host "内测安装包：$installer ($installerSize MB)"
 Write-Host "免安装包：$portable"

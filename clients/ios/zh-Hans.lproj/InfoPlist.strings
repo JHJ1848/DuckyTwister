@@ -1,0 +1,4 @@
+"CFBundleDisplayName" = "太鸟转转转";
+"NSPhotoLibraryUsageDescription" = "选择照片并发送到广场。";
+"NSMicrophoneUsageDescription" = "仅在你主动录制语音时使用麦克风。";
+"NSCameraUsageDescription" = "拍摄照片并发送到广场。";

@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import argparse
+import ipaddress
 import json
 import os
 import re
@@ -21,8 +22,10 @@ import plistlib
 
 
 PROJECT_DIR = Path(__file__).resolve().parents[1]
-PROJECT_ZIP_ROOT = "Ducky Twister-iOS-0.1.0"
-ZIP_NAME = "Ducky Twister-iOS-0.1.0-project.zip"
+EXPECTED_IOS_VERSION = "0.4.0"
+EXPECTED_BUILD_NUMBER = "5"
+PROJECT_ZIP_ROOT = "Ducky Twister-iOS-0.4.0"
+ZIP_NAME = "Ducky Twister-iOS-0.4.0-project.zip"
 EXPECTED_TARGET_ID = "A50000000000000000000001"
 
 
@@ -271,6 +274,66 @@ def _local_reference_path(root: Path, value: str) -> Path | None:
     return candidate
 
 
+def validate_build_metadata(web_dir: Path) -> dict[str, str]:
+    """Check the copied Vite metadata and its immutable HTTPS client setting."""
+    metadata_path = web_dir / "build.json"
+    try:
+        metadata = json.loads(metadata_path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError) as exc:
+        raise ProjectError("Web/build.json 缺失或无效；请从最终 dist 重新准备 iOS Web 资源。") from exc
+    if not isinstance(metadata, dict):
+        raise ProjectError("Web/build.json 顶层必须是对象。")
+    version = metadata.get("version")
+    channel = metadata.get("channel")
+    origin = metadata.get("origin")
+    if version != EXPECTED_IOS_VERSION:
+        raise ProjectError("Web/build.json 版本与 iOS 工程版本不一致。")
+    if not isinstance(channel, str) or channel not in {"candidate", "release", "preview"}:
+        raise ProjectError("Web/build.json channel 必须是 candidate、release 或 preview。")
+    if not isinstance(origin, str):
+        raise ProjectError("Web/build.json origin 必须是字符串。")
+
+    if channel == "preview":
+        if origin:
+            raise ProjectError("preview 渠道的 Web/build.json origin 必须为空。")
+    else:
+        try:
+            parsed = urlsplit(origin)
+            port = parsed.port
+        except ValueError as exc:
+            raise ProjectError("candidate/release 渠道需要有效的 HTTPS origin。") from exc
+        host = parsed.hostname or ""
+        try:
+            ipaddress.ip_address(host)
+            is_ip_literal = True
+        except ValueError:
+            is_ip_literal = False
+        if (
+            not origin
+            or any(ord(char) <= 32 for char in origin)
+            or parsed.scheme != "https"
+            or not host
+            or "." not in host
+            or host in {"localhost", "localhost.localdomain"}
+            or host.endswith(".local")
+            or is_ip_literal
+            or parsed.username is not None
+            or parsed.password is not None
+            or port is not None
+            or parsed.path not in {"/ducky", "/ducky/"}
+            or parsed.query
+            or parsed.fragment
+        ):
+            raise ProjectError("candidate/release 渠道需要公开域名的 HTTPS /ducky origin。")
+
+        # Vite compiles the same value into defaultServer. Requiring an exact
+        # match means the login UI cannot silently use another or editable URL.
+        compiled_assets = [*web_dir.rglob("*.js"), *web_dir.rglob("*.mjs")]
+        if not any(origin in asset.read_text(encoding="utf-8") for asset in compiled_assets):
+            raise ProjectError("Web/build.json origin 与编译后的登录客户端不一致。")
+    return {"version": version, "channel": channel, "origin": origin}
+
+
 def validate_site(web_dir: Path) -> list[str]:
     if not web_dir.is_dir() or web_dir.is_symlink():
         raise ProjectError(f"缺少 Web 静态目录：{web_dir}")
@@ -319,6 +382,7 @@ def validate_site(web_dir: Path) -> list[str]:
         raise ProjectError("Web/index.html 未声明 ES module 主入口。")
     if not any("duckytwisterClipboard" in (web_dir / unquote(urlsplit(source).path.lstrip("/"))).read_text(encoding="utf-8") for source in html_parser.module_sources):
         raise ProjectError("当前站点 JS 未包含 iOS 剪贴板 bridge 名 duckytwisterClipboard。")
+    validate_build_metadata(web_dir)
     return checked
 
 
@@ -347,6 +411,31 @@ def _replace_web_tree(project: Path, source: Path, destination: Path) -> None:
         raise
 
 
+def _same_tree_contents(source: Path, destination: Path) -> bool:
+    if not destination.is_dir() or destination.is_symlink():
+        return False
+    source_files: dict[str, Path] = {}
+    destination_files: dict[str, Path] = {}
+    for root, dirs, names in os.walk(source, followlinks=False):
+        current = Path(root)
+        if any((current / name).is_symlink() for name in dirs + names):
+            return False
+        for name in names:
+            file = current / name
+            source_files[file.relative_to(source).as_posix()] = file
+    for root, dirs, names in os.walk(destination, followlinks=False):
+        current = Path(root)
+        if any((current / name).is_symlink() for name in dirs + names):
+            return False
+        for name in names:
+            file = current / name
+            destination_files[file.relative_to(destination).as_posix()] = file
+    return source_files.keys() == destination_files.keys() and all(
+        source_files[relative].read_bytes() == destination_files[relative].read_bytes()
+        for relative in source_files
+    )
+
+
 def prepare(project: Path, dist: Path, icon: Path) -> None:
     project = project.resolve()
     web_dir = project / "Web"
@@ -360,10 +449,12 @@ def prepare(project: Path, dist: Path, icon: Path) -> None:
     _check_png_icon(icon)
     validate_site(dist)
 
-    if dist.resolve() != web_dir.resolve():
+    if dist.resolve() != web_dir.resolve() and not _same_tree_contents(dist, web_dir):
         _replace_web_tree(project, dist, web_dir)
     icon_dest.parent.mkdir(parents=True, exist_ok=True)
-    if icon.resolve() != icon_dest.resolve():
+    if icon.resolve() != icon_dest.resolve() and (
+        not icon_dest.is_file() or icon.read_bytes() != icon_dest.read_bytes()
+    ):
         temporary_icon = icon_dest.with_name(f".{icon_dest.name}.{uuid.uuid4().hex}.tmp")
         try:
             shutil.copyfile(icon, temporary_icon)
@@ -396,6 +487,13 @@ def _parse_project(project: Path) -> tuple[dict, dict]:
             raise ProjectError(f"Resources 阶段引用了无效构建文件：{build_file_id}")
         file_ref = build_file.get("fileRef")
         file_object = objects.get(file_ref)
+        if isinstance(file_object, dict) and file_object.get("isa") == "PBXVariantGroup":
+            localized = {objects[ref]["path"] for ref in file_object["children"]}
+            for lang in ("en", "zh-Hans", "zh-Hant", "ja", "ko"):
+                relative = f"{lang}.lproj/{file_object['name']}"
+                if relative not in localized or not (project / relative).is_file():
+                    raise ProjectError(f"缺少本地化文件：{relative}")
+            continue
         if not isinstance(file_object, dict) or file_object.get("isa") != "PBXFileReference":
             raise ProjectError(f"资源构建文件缺少有效文件引用：{build_file_id}")
         resource_refs.add(file_object.get("path"))
@@ -432,6 +530,10 @@ def validate_project(project: Path) -> list[str]:
     for settings in target_settings:
         if settings.get("PRODUCT_BUNDLE_IDENTIFIER") != "com.duckytwister.chat.preview":
             raise ProjectError("PRODUCT_BUNDLE_IDENTIFIER 与 Info.plist 不一致。")
+        if settings.get("MARKETING_VERSION") != EXPECTED_IOS_VERSION:
+            raise ProjectError("Debug/Release MARKETING_VERSION 必须与 iOS 工程版本一致。")
+        if settings.get("CURRENT_PROJECT_VERSION") != EXPECTED_BUILD_NUMBER:
+            raise ProjectError("Debug/Release CURRENT_PROJECT_VERSION 与 iOS 工程版本不一致。")
         if settings.get("CODE_SIGN_STYLE") != "Automatic":
             raise ProjectError("真机预览应使用 Xcode 的自动签名配置。")
         if settings.get("GENERATE_INFOPLIST_FILE") != "YES":
@@ -445,7 +547,11 @@ def validate_project(project: Path) -> list[str]:
             info = plistlib.load(stream)
     except (OSError, plistlib.InvalidFileException) as exc:
         raise ProjectError(f"Info.plist 不是有效 plist：{exc}") from exc
-    if info.get("CFBundleIdentifier") != "com.duckytwister.chat.preview" or info.get("CFBundleShortVersionString") != "0.1.0":
+    if (
+        info.get("CFBundleIdentifier") != "com.duckytwister.chat.preview"
+        or info.get("CFBundleShortVersionString") != EXPECTED_IOS_VERSION
+        or info.get("CFBundleVersion") != EXPECTED_BUILD_NUMBER
+    ):
         raise ProjectError("Info.plist 的 bundle ID 或版本号不匹配。")
     if info.get("CFBundleExecutable") != "$(EXECUTABLE_NAME)":
         raise ProjectError("Info.plist 应提供由 Xcode 展开的 CFBundleExecutable。")
@@ -485,6 +591,10 @@ def validate_project(project: Path) -> list[str]:
     swift = (project / "WebViewController.swift").read_text(encoding="utf-8")
     if "duckytwister://localhost/index.html?native=ios" not in swift:
         raise ProjectError("WebView 首页地址不是约定的 duckytwister://localhost origin。")
+    if "UIApplication.shared.open(url)" not in swift:
+        raise ProjectError("用户主动打开的 HTTP(S) 链接应交给系统浏览器。")
+    if 'forResource: "build"' not in swift or 'withExtension: "json"' not in swift or "此预览包未配置安全 HTTPS 入口" not in swift:
+        raise ProjectError("iOS WebView 缺少离线构建信息检查或 preview 安全入口提示。")
     if '"Access-Control-Allow-Origin": "*"' not in swift:
         raise ProjectError("静态资源处理器未为 ES module 提供 CORS 响应头。")
     checked_refs = validate_site(project / "Web")

@@ -1,0 +1,499 @@
+.login {
+  padding: 0;
+  background: var(--panel);
+}
+.login-card {
+  width: 100%;
+  height: 100%;
+  min-height: 0;
+  max-width: none;
+  grid-template-columns: minmax(0, 44fr) minmax(0, 56fr);
+  border: 0;
+  border-radius: 0;
+  box-shadow: none;
+}
+.login-cover {
+  filter: none;
+  height: 100%;
+  min-height: 0;
+  background-position: 40% 50%;
+}
+.login form {
+  width: min(100%, 560px);
+  height: 100%;
+  min-height: 0;
+  justify-self: center;
+  justify-content: flex-start;
+  gap: 12px;
+  padding: 30px clamp(28px, 5.5vw, 72px);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+.login form > * {
+  flex: none;
+}
+.login .wordmark {
+  margin: auto 0 0;
+}
+.login .privacy-note {
+  margin-bottom: auto;
+}
+.login .brand-name h1 {
+  font-weight: 700;
+  font-size: 22px;
+}
+.login .auth-heading h2 {
+  font-size: 19px;
+}
+.login .field {
+  gap: 6px;
+  font-size: 12px;
+}
+.login .field input {
+  border-color: transparent;
+  min-height: 42px;
+  height: 42px;
+  padding-block: 9px;
+  background: var(--input);
+}
+.login .field input:focus {
+  border-color: var(--mint);
+}
+.login .password input {
+  padding-right: 46px;
+}
+.login .primary {
+  border-radius: 14px;
+  min-height: 46px;
+  font-size: 14px;
+}
+.login .auth-heading .text-btn {
+  flex-shrink: 1;
+}
+.auth-options {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+.login .auth-recovery-link {
+  min-height: 36px;
+  font-size: 13px;
+}
+.login.registering .auth-remember {
+  width: 100%;
+}
+.login form > .auth-options {
+  margin-block: -2px;
+}
+.login .already-received {
+  margin: -4px 0;
+  min-height: 34px;
+  font-size: 13px;
+}
+.auth-remember {
+  display: grid;
+  grid-template-columns: 18px auto minmax(0, 1fr);
+  align-items: center;
+  gap: 8px;
+  min-height: 28px;
+  color: var(--text);
+  font-size: 13px;
+  cursor: pointer;
+}
+.auth-remember input {
+  width: 18px;
+  height: 18px;
+  margin: 0;
+  accent-color: var(--mint);
+}
+.auth-remember input:focus-visible {
+  outline: 2px solid var(--mint);
+  outline-offset: 2px;
+}
+.auth-remember small {
+  justify-self: end;
+  color: var(--muted);
+  font-size: 11px;
+  font-weight: 400;
+}
+.auth-note {
+  font-size: 12px;
+  line-height: 1.55;
+  color: var(--muted);
+  font-weight: 400;
+  margin: 0;
+}
+.local-notice {
+  padding: 10px 12px;
+  background: var(--input);
+  border-radius: 12px;
+}
+.recipient,
+.digits-box {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-width: 0;
+}
+.recipient span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--muted);
+  font-size: 14px;
+}
+.recipient .text-btn,
+.digits-box .text-btn {
+  flex: none;
+  padding: 0 2px;
+  font-size: 13px;
+}
+.login .field .digits-box input {
+  min-width: 0;
+  flex: 1;
+  letter-spacing: 0.18em;
+  font-variant-numeric: tabular-nums;
+}
+.digits-box input::placeholder {
+  letter-spacing: normal;
+}
+.digits-box button:disabled {
+  color: var(--muted);
+}
+.login .field .auth-note {
+  font-size: 11px;
+}
+.auth-status {
+  color: var(--mint);
+  font-size: 13px;
+  line-height: 1.6;
+}
+.privacy-note {
+  width: 100%;
+  border-top: 1px solid var(--line);
+  padding-top: 3px;
+  color: var(--muted);
+}
+.privacy-note summary {
+  min-height: 34px;
+  display: flex;
+  align-items: center;
+  color: var(--muted);
+  font-size: 12px;
+  cursor: pointer;
+}
+.privacy-note summary:focus-visible {
+  outline: 2px solid var(--mint);
+  outline-offset: 2px;
+  border-radius: 5px;
+}
+.privacy-note > div {
+  display: grid;
+  gap: 7px;
+  padding: 0 2px 5px;
+  font-size: 12px;
+  line-height: 1.7;
+}
+.login.registering form {
+  gap: 11px;
+  padding-block: 24px;
+}
+.registering .wordmark {
+  margin-bottom: 0;
+}
+.login.details-step form {
+  gap: 10px;
+}
+.login-card form {
+  min-width: 0;
+}
+html[data-native='windows'] .login form {
+  padding-top: 56px;
+}
+html[data-native='windows'] .login.registering form {
+  padding-top: 56px;
+}
+@media (min-width: 760px) {
+  html:not([data-native='windows']) .login {
+    padding: clamp(10px, 3vh, 36px);
+    background: var(--bg);
+  }
+  html:not([data-native='windows']) .login-card {
+    width: min(924px, 100%);
+    height: min(562px, 100%);
+    border: 1px solid var(--line);
+    box-shadow: var(--shadow);
+    border-radius: 26px;
+  }
+  html:not([data-native='windows']) .login.registering .login-card {
+    height: min(680px, 100%);
+  }
+}
+@media (max-height: 490px) and (min-width: 700px) {
+  .login form {
+    gap: 8px;
+    padding-bottom: 8px;
+  }
+  html[data-native='windows'] .login form {
+    padding-top: 40px;
+  }
+}
+@media (max-width: 759px) {
+  .login {
+    display: block;
+    overflow: auto;
+    padding: 0;
+  }
+  .login-card {
+    display: flex;
+    flex-direction: column;
+    width: 100%;
+    height: auto;
+    min-height: 100%;
+    padding-bottom: var(--bottom);
+    overflow: visible;
+  }
+  .login-cover {
+    height: clamp(116px, 26svh, 225px);
+    min-height: 0;
+    flex: none;
+    background-image: url('/art/coast-small.webp');
+    background-position: 49% 54%;
+  }
+  .login form {
+    width: 100%;
+    height: auto;
+    min-height: 0;
+    max-width: 460px;
+    margin: 0 auto;
+    justify-self: auto;
+    justify-content: flex-start;
+    padding: 22px calc(25px + var(--right)) 22px calc(25px + var(--left));
+    gap: 12px;
+    overflow: visible;
+  }
+  .login .wordmark {
+    margin-top: 0;
+  }
+  .login.registering .login-cover {
+    height: clamp(88px, 16svh, 140px);
+  }
+  .login.registering form {
+    padding-block: 18px;
+    gap: 11px;
+  }
+  .login.details-step .login-cover {
+    display: none;
+  }
+  .login.details-step form {
+    padding-top: calc(22px + var(--top));
+  }
+  .login .field input {
+    font-size: 16px;
+  }
+  .face-line {
+    gap: 8px;
+  }
+  .login .auth-heading h2 {
+    font-size: 20px;
+  }
+}
+@media (max-width: 355px) {
+  .login form {
+    padding-inline: 17px;
+  }
+  .face-line .text-btn,
+  .login .auth-heading .text-btn {
+    font-size: 12px;
+  }
+  .gender span {
+    font-size: 13px;
+  }
+}
+@media (max-width: 759px) {
+  html[data-native='windows'] .login.details-step form {
+    padding-top: calc(56px + var(--top));
+  }
+}
+@media (min-width: 655px) and (max-width: 759px) {
+  html[data-native='windows'] .login-card {
+    display: grid;
+    height: 100%;
+    overflow: hidden;
+    grid-template-columns: minmax(0, 39fr) minmax(0, 61fr);
+  }
+  html[data-native='windows'] .login .login-cover {
+    display: block;
+    height: 100%;
+    background: var(--input) url('/art/coast.webp') no-repeat 40% 50% / cover;
+  }
+  html[data-native='windows'] .login form {
+    overflow: auto;
+    height: 100%;
+    min-height: 0;
+    gap: 8px;
+    padding: 40px 30px 10px;
+  }
+  html[data-native='windows'] .login .wordmark {
+    margin-top: auto;
+  }
+  html[data-native='windows'] .login .field input {
+    font-size: 14px;
+  }
+}
+.face-line {
+  display: flex;
+  gap: 14px;
+  align-items: center;
+}
+.face-line .text-btn {
+  font-size: 13px;
+  gap: 5px;
+}
+.face-line .add-face {
+  margin-left: auto;
+}
+.face-line [aria-expanded='true'] > svg {
+  transform: rotate(180deg);
+}
+.face-edit {
+  position: relative;
+  border-radius: 50%;
+}
+.face-edit span {
+  position: absolute;
+  bottom: -1px;
+  right: -2px;
+  display: grid;
+  place-items: center;
+  border-radius: 50%;
+  background: var(--mint);
+  width: 22px;
+  height: 22px;
+  color: var(--on-mint);
+  box-shadow: 0 0 0 2px var(--panel);
+}
+.edit-face .picker {
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+  max-width: 324px;
+  margin: 0 auto;
+  padding: 10px 0 0;
+  gap: 3px;
+}
+.picker button {
+  display: block;
+  align-self: start;
+  width: 100%;
+  height: auto;
+  min-height: 0;
+  padding: 0;
+  overflow: visible;
+}
+.picker img {
+  position: absolute;
+  inset: 2px;
+  width: calc(100% - 4px);
+  height: calc(100% - 4px);
+  aspect-ratio: 1;
+  min-width: 0;
+  min-height: 0;
+}
+.gender {
+  border: 0;
+  margin: 0;
+  padding: 0;
+  min-width: 0;
+}
+.gender legend {
+  padding: 0;
+  color: var(--muted);
+  font-size: 13px;
+  font-weight: 500;
+}
+.gender legend small {
+  margin-left: 5px;
+  font-size: 11px;
+  font-weight: 400;
+  color: var(--soft);
+}
+.gender > div {
+  display: grid;
+  grid-template-columns: 1fr 1fr 1.4fr;
+  gap: 6px;
+  margin-top: 8px;
+}
+.gender label {
+  position: relative;
+  cursor: pointer;
+}
+.gender input {
+  position: absolute;
+  inset: 0;
+  opacity: 0;
+  cursor: pointer;
+  margin: 0;
+  width: 100%;
+  height: 100%;
+}
+.gender span {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  border: 1px solid transparent;
+  border-radius: 12px;
+  min-height: 42px;
+  background: var(--input);
+  font-size: 14px;
+}
+.gender input:checked + span {
+  color: var(--mint);
+  background: var(--selected);
+  border-color: var(--mint);
+}
+.gender input:focus-visible + span {
+  outline: 2px solid var(--mint);
+  outline-offset: 2px;
+}
+.crop {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+  padding: 12px;
+  background: var(--input);
+  margin-top: 10px;
+  border-radius: 16px;
+}
+.crop canvas {
+  width: min(190px, 45vw);
+  border-radius: 50%;
+  touch-action: none;
+  display: block;
+  cursor: grab;
+}
+.crop canvas:active {
+  cursor: grabbing;
+}
+.crop label,
+.crop > div {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 16px;
+}
+.crop input {
+  accent-color: var(--mint);
+  width: min(180px, 46vw);
+}
+.crop input:focus-visible {
+  outline: 1px solid var(--mint);
+}
+.crop .primary {
+  margin-top: 0;
+  min-height: 38px;
+  font-size: 14px;
+  padding: 8px 12px;
+}

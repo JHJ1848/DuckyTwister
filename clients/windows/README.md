@@ -1,43 +1,74 @@
-# Ducky Twister Windows 内测壳
+# Ducky Twister Windows 客户端
 
-Ducky Twister 使用 x64 WinForms 和 WebView2。程序以 .NET Framework 4.8 编译，Windows 10/11 常见系统版本已包含此运行环境。安装器会检查 .NET Framework 4.8；缺少时会停止并说明要求，不会替用户安装全局依赖。Microsoft Edge WebView2 Runtime 仍需由系统提供，缺少时应用会显示官方安装入口。
+Windows x64 使用 WinForms、.NET Framework 4.8 和 WebView2。安装器按当前用户权限运行，缺少 .NET Framework 4.8 时提示补齐。WebView2 Runtime 由系统提供，缺少时应用显示微软下载地址。
+
+## 安装与多账号
+
+首次安装可选择包含中文、空格的本地目录，支持不同盘符。默认目录为 `%LOCALAPPDATA%\Programs\DuckyTwisterPreview`。再次安装可选择已有实例升级，或新建独立实例。最后确认的目录决定更新哪份程序，选中已有目录只会更新那一份。请先关闭目标实例，其他目录下的实例可继续运行。目录长度上限为 160 个字符，不接受盘符根目录、重解析点、其他实例的子目录或非空的陌生目录。
+
+- 默认安装保留 `com.duckytwister.chat.preview` 注册身份和 `%LOCALAPPDATA%\DuckyTwister\WebView2` 资料。
+- 独立安装使用规范化目录生成稳定标识。桌面、开始菜单和 Windows 应用列表中的名称包含文件夹名和标识前八位，资料保存在 `%LOCALAPPDATA%\DuckyTwister\Instances\<标识>\WebView2`。
+- 免安装 ZIP 完整解压后运行 `DuckyTwister.exe`。每个解压目录使用 `%LOCALAPPDATA%\DuckyTwister\Portable\<标识>\WebView2`，移动目录会切换资料。复制安装目录不能转移卸载身份。
+- 各目录可以同时登录不同账号，分别保存 Cookie、登录状态、缓存、本地偏好和本地收藏。重复启动同一目录会通知已有窗口恢复并激活。卸载保留用户资料，对应目录重新安装后仍可沿用。
+
+## 托盘、通知和通用设置
+
+最小化保留任务栏按钮。关闭按钮和 Alt+F4 默认隐藏到系统托盘，WebView2 和消息连接继续运行。单击托盘图标或再次启动同目录程序可恢复窗口。右键菜单提供通知、免打扰、设置、退出登录和退出应用。退出登录由页面撤销当前设备会话，退出应用仅关闭该实例。系统语言决定首次显示的品牌和安装快捷方式，切换应用语言后标题栏、托盘和通知文案一起更新。
+
+通用设置支持关闭到托盘、直接退出或每次询问，也可选择自动隐藏、记忆广场窗口位置和尺寸、开机自启。开机自启默认关闭，开启后只写入当前用户对应目录的启动项。可选的 Ctrl+Alt+D 快捷键在隐藏时暂时屏蔽通知内容、头像和悬停账号，恢复后解除。系统快捷键只能由一个实例注册，冲突时会提示。
+
+系统通知按短时间窗口合并，点击后跳到最近一条对应消息。通知图标和停留时间由 Windows 最终决定，系统勿扰、通知权限或策略可能阻止展示。未读数显示在托盘、悬停说明和任务栏覆盖图标中。窗口隐藏后页面会收到原生后台状态，程序不会主动冻结 WebView2。
+
+## 升级和卸载
+
+R4 安装向导检测到支持退出握手的目标实例时，会显示目标目录，确认后只请求该实例保存草稿并退出。网页最多有 2 秒确认，随后宿主关闭 WebView2 并等待浏览器进程释放。安装器最多等待 10 秒重新取得目标实例的独占权，仍有占用则提示重试。静默安装不主动关闭应用。较早版本不支持握手，需手动退出。更新时只替换安装器拥有且仍指向本程序的旧快捷方式。
+
+**0.4.0 R4 安装修复。** 如果旧向导报错“对路径 … `old-2` 的访问被拒绝”，请关闭已中止的向导，保存草稿并正常退出该安装目录下的客户端。运行文件名以 `windows-x64-r4.exe` 结尾的修复包，选择原目录。保留原安装目录、隐藏的临时文件和恢复记录，无需先卸载。其他目录的独立实例可继续使用。
+
+旧版主程序运行时，Windows 可能允许替换映像文件，但拒绝删除正在使用的旧映像。R2 在写入事务前检查主程序和 DLL 是否仍被占用，遇到占用可在同一向导中选择「重试」。若程序和注册信息已更新，仅旧备份暂时不能清理，安装仍会成功。下一次升级或卸载会重新校验并继续清理。旧备份与原清单不一致时保留文件并停止，避免误删。
+
+安装器只执行包内释放到临时目录的部署程序，绝不运行目标目录已有的卸载器。原默认实例升级时比对旧版安装标记、当前用户两处注册信息和 `Setup/legacy-0.3.0.sha256`。该清单取自 0.3.0 内测安装器隔离安装后的 52 个程序文件和卸载器。其他构建若校验不符会停止，请保留旧目录并另选空目录安装。新版安装清单绑定目录标识，摘要写入该实例的注册项。
+
+部署前检查路径归属、写入、文件校验及目标盘可用空间。新文件在目标盘暂存，校验完成后逐个替换并保留原件。发生写入错误会回滚。若突然断电或进程被中止，请重新运行安装包，选择同一目录。安装器根据 `%LOCALAPPDATA%\DuckyTwister\Setup` 中的日志先恢复原文件，或完成已提交版本的注册和清理。恢复前请保留安装目录及其中的临时文件。
+
+确认目录、安装记录和清单归属后，升级会补回新版仍使用的缺失网页资源和 `WebView2-NOTICES.txt`，卸载会跳过这些缺失项。已有文件的内容发生变化，或程序组件、配置、`site/build.json` 等必要文件缺失时，安装器会停止并保留现状。卸载在提交后中断时，下次选择同一目录安装即可完成清理并继续安装。
+
+通过 Windows 应用列表或对应目录的 `Uninstall.exe` 卸载。仅清理通过校验的程序文件、该实例的快捷方式和注册项。非空目录、未知文件、数据库和浏览器资料保留。桌面或开始菜单不可写时，跳过失败的快捷方式操作，交互模式会提示手动检查。静默模式下 30 表示安装失败，31 表示目录或文件校验不符，32 表示文件或实例占用，33 表示路径重定向，34 表示目标盘空间不足。
 
 ## 构建
 
-前端静态文件放在 `dist/`，确认存在 `index.html` 后运行：
+准备 PowerShell 7、.NET SDK 8 或更新版本及 NSIS 3。首次构建从 NuGet 获取 .NET Framework 4.8 引用程序集和 WebView2 组件。先在仓库根目录生成 0.4.0 的 `dist/`，再进入 `clients/windows` 运行。
 
 ```powershell
-.\build.ps1
+pwsh -File build.ps1
 ```
 
-使用 PowerShell 7、.NET SDK 和 NSIS，生成 `artifacts/windows/Ducky Twister-0.1.0-windows-x64.exe` 和同目录的 `Ducky Twister-0.1.0-windows-x64-portable.zip`。免安装版需完整解压再运行 `DuckyTwister.exe`。首次构建从 NuGet 获取 .NET Framework 4.8 引用程序集和 WebView2 组件。内测安装包未做代码签名。
+候选版输出为 `artifacts/windows/Ducky Twister-0.4.0-windows-x64-r4.exe` 和 `artifacts/windows/Ducky Twister-0.4.0-windows-x64-portable.zip`。R4 仅标识候选安装器修订，应用仍为 0.4.0。其他通道沿用不带 `-r4` 的安装包文件名。两者共用 `out/stage` 中的程序和前端文件。部署辅助程序单独编译并嵌入 NSIS，不进入免安装包。仅允许根目录 `build.json` 携带版本、通道和公开服务地址。
 
-构建会从发布目录排除 PDB、XML 文档、未使用的 WebView2 WPF 程序集，并生成本次 payload 的逐文件 NSIS 安装与卸载清单。当前安装器使用 LZMA 压缩；安装目录固定为当前用户的 `%LOCALAPPDATA%\Programs\DuckyTwisterPreview`。
+本机 preview 通道只允许空服务地址，candidate 和 release 支持公开 HTTPS 域名及固定的 `/ducky` 前缀。preview 和 candidate 默认未签名。release 正式通道需通过 `-SigningScript` 指定仓库外的私有 PowerShell 脚本，脚本接收一个待签名文件的绝对路径。构建依次校验主程序、辅助程序和安装包 Authenticode 签名。证书配置及口令均由外部脚本处理。NSIS 安装时生成的卸载器不在该签名流程内。
 
-`.\build.ps1 -AllowMissingSite` 仅编译原生壳，不生成安装包。`.\build.ps1 -NoInstaller` 准备本地运行文件和页面，输出位于 `clients/windows/out/`。
+`-NativeOnly` 只编译原生壳，`-AllowMissingSite` 允许在没有网页时只做原生编译，`-NoInstaller` 只准备 stage。`-Isolated` 将中间文件和产物改到 `out/isolated` 下，允许用缺少 build.json 的旧前端回归安装机制。
 
-## 安装安全与历史版本
+## 隔离验收
 
-安装器仅按当前用户权限运行。它不会提供任意安装目录选择，不写全局依赖，也不会覆盖已有安装目录内容、同名开始菜单链接或桌面链接。检测到旧版 `DuckyTwister` 时会安装到独立目录，并保留旧版文件、快捷方式和注册表。
-
-升级由安装器等待当前版本卸载完成后再安装，并确认旧 payload 已移除且目录无其他文件。卸载器按构建清单逐个删除本应用文件，再用非递归 `RMDir` 清空它创建的目录；未知文件会保留。浏览器数据目录 `%LOCALAPPDATA%\DuckyTwister\WebView2` 也会保留。
-
-## 可重复验证
-
-运行：
+保留 0.3.0 安装包和免安装包作为基线。若构建用了 `-Isolated`，以下命令也需加上同名参数。
 
 ```powershell
-.\verify-installer.ps1
+pwsh -File verify-installer.ps1 -UnicodePath
+pwsh -File verify-installer.ps1 -InPlace
+pwsh -File verify-webview.ps1
 ```
 
-验证脚本在项目 `out/` 下创建独立空目录，用 `/TEST=<空目录>` 模式提取文件，逐个比较 SHA-256。随后模拟无效标记、主程序与动态库被占用，再执行静默卸载。它检查两层目录中的自定义文件都保留，并比对前后的应用注册表项和快捷方式。`/TEST` 不创建注册表值或快捷方式。
+安装测试只在 `out/` 下创建随机临时目录。使用 `/S /TEST="空目录"` 和 `/S /TESTUPGRADE="隔离目录"` 运行新旧安装器，专用标记与正式安装互斥。测试不读写用户安装注册项、真实快捷方式或真实浏览器资料。脚本检查覆盖升级、同目录重装、两个目录并存、错误标记、伪造清单、占用、陌生文件、联接点、缺失资源修复与卸载、现有改动保护、空间不足、写入失败、升级与卸载中断恢复、临时副本和原地卸载。快捷方式不可写通过模拟异常验证。测试模式下退出码 35 用于模拟进程中断。
 
-默认测试实际的临时副本卸载流程，`-UnicodePath` 覆盖中文及空格，`-InPlace` 覆盖升级时等待卸载完成的流程。NSIS 取原始安装目录 `$INSTDIR` 校验标记，普通安装还须匹配固定路径及当前用户的注册记录。静默调用不显示错误框，退出码 30 表示安装未完成，31 表示标记或注册信息不符，32 表示文件被占用，33 表示目录存在重定向。
+WebView2 测试核对 ZIP 文件后，用隐藏宿主加载实际程序集和两个独立 WebView2 环境，验证托盘图标尺寸、Cookie、localStorage、资料路径、重复启动激活信号、退出确认与目录隔离、入口和外链策略。它不显示窗口，不能验证真实窗口前台切换、实际注册、快捷方式或安装向导观感。设置 `DUCKYTWISTER_TEST_SERVICE=1` 可额外检查构建配置指定入口的 HTTP 和 WebSocket 握手。
 
-启动本机服务后运行 `.\verify-webview.ps1`。脚本将免安装包解压到一个全新临时目录，核对文件，在不可见的测试宿主中加载实际的 `DuckyTwister.exe` 和 WebView2，检查房间、消息、照片、输入框及本机 HTTP/WS 连接。测试不读取日用 WebView2 资料，不显示安装向导或桌面应用。
+## 网页行为
 
-## 应用运行
+客户端将本地静态页面映射到 `https://app.duckytwister.local/index.html?native=windows`，仅允许该主机作为顶层导航。用户主动打开 HTTP/HTTPS 聊天链接时使用系统默认浏览器，其他协议、含用户凭据的链接和非用户触发请求会被拒绝。音效遵循系统音量和静音状态。
 
-应用把本地静态页面映射到 `https://app.duckytwister.local/index.html?native=windows`。顶层导航只允许 `app.duckytwister.local`；前端可通过普通 Web 请求连接 `http://127.0.0.1:47831`，本机服务仍需允许来源 `https://app.duckytwister.local` 的 CORS 请求。
+## 窗口与页面协作
 
-窗口客户区为 1240×820，最小尺寸为 820×600；应用图标来自 `assets/icon.ico`，DPI 感知由 .NET Framework 应用清单声明。
+窗口不绘制系统标题栏。页面负责显示随主题变化的三个窗控按钮，WebView2 在首次导航前开启 `IsNonClientRegionSupportEnabled`，支持 CSS `app-region: drag` 区域的原生拖动和双击。系统窗口样式保留缩放、吸附、系统菜单和 Alt+F4。原生层按当前屏幕工作区和 DPI 计算窗口位置与上限。登录、注册、找回、广场的默认逻辑尺寸分别为 820×512、900×680、840×568、1120×744。离开广场时按实例保存上次广场尺寸，退出登录恢复紧凑窗口。
+
+只有精确匹配本地入口的顶层文档可通过 `chrome.webview.postMessage` 发送以 `ducky:window:` 开头的字符串。可用操作为 `state`、`login`、`register`、`recover`、`plaza`、`minimize`、`maximize`、`close`、旧运行时的 `drag` 及 `resize-` 加八个方向之一。窗口返回 `{ type: "ducky:window", maximized, nativeDrag }`。不启用宿主对象，不接受 iframe 或远程网页发出的窗口消息。隐藏验收会核对真实窗口样式、桥接、四种布局和高 DPI 工作区计算；鼠标拖动、吸附和真实多显示器切换需另做交互验收。

@@ -1,209 +1,199 @@
+import { General } from './Background'
+import { brand, t, number } from './i18n'
 import { useEffect, useState } from 'react'
 import {
+  AtSign,
+  Bell,
   Bookmark,
   Check,
   ChevronRight,
-  Cloud,
-  DoorOpen,
+  CircleUserRound,
+  Info,
+  ShieldBan,
+  ShieldCheck,
   Images,
   LogOut,
   Moon,
-  Pin,
-  PinOff,
-  Plus,
-  RefreshCw,
-  Search,
   Settings2,
   Sun,
-  UserRoundPlus,
-  Users,
+  Volume2,
 } from 'lucide-react'
-import { art, bytes, day, errorText, excerpt, offlineReview, time } from './model'
-import type { Member, Message, Room } from './model'
+import { bytes, day, errorText, excerpt, time, version, type Message } from './model'
+import { AccountPanel } from './Account'
+import { BlockPanel, ModerationPanel } from './Governance'
+import { UpdatePanel } from './UpdatePanel'
 import type { Rooms } from './useRooms'
-import {
-  ArtPicker,
-  Avatar,
-  CopyButton,
-  Cover,
-  Dialog,
-  Empty,
-  IconButton,
-  PhotoView,
-  Row,
-  SearchField,
-  Spinner,
-} from './ui'
+import { Avatar, Dialog, Empty, IconButton, PhotoView, Row, SearchField, Spinner } from './ui'
+import { ProfileFields, initialDetails, validDetails } from './Profile'
+import { RepliesPanel, SearchPanel } from './Search'
+import { VoicePlayer } from './Voice'
 
 export type Panel =
-  | 'new'
-  | 'join'
   | 'info'
   | 'search'
-  | 'invite'
+  | 'replies'
   | 'album'
   | 'settings'
+  | 'general'
   | 'profile'
   | 'saved'
   | 'exit'
-  | 'leave'
-  | 'rotate'
-  | 'connect'
-export type Prefs = { dark: boolean; theme: () => void; compact: boolean; dataSaver: () => void }
+  | 'account'
+  | 'blocks'
+  | 'moderation'
+  | 'updates'
+export type Prefs = {
+  dark: boolean
+  theme: () => void
+  compact: boolean
+  dataSaver: () => void
+  notifications: boolean
+  alerts: () => void
+  mentions: boolean
+  mentionAlerts: () => void
+  effects: boolean
+  sounds: () => void
+}
 type Props = {
   chat: Rooms
-  members: Member[]
   panel: Panel
   setPanel: (p?: Panel) => void
   prefs: Prefs
   logout: () => void
   jump: (m: Message) => void
   showPhoto: (m: Message) => void
+  replyMessage?: Message
 }
-export function Panels(props: Props) {
-  const { chat, panel, setPanel, members, prefs, logout, jump, showPhoto } = props
-  const { client, active, me, notice } = chat
-  const [busy, setBusy] = useState(false),
-    [error, setError] = useState('')
-  const [value, setValue] = useState(''),
-    [artId, setArt] = useState(panel === 'profile' ? me.avatar : 0)
-  const owner = active?.ownerId === me.id
-  const pinned = active && chat.pins.includes(active.id)
-  const close = () => setPanel()
-  async function run(task: () => Promise<void>) {
-    if (busy) return
-    setError('')
-    setBusy(true)
-    try {
-      await task()
-    } catch (e) {
-      setError(errorText(e))
-    } finally {
-      setBusy(false)
-    }
-  }
-  function joined(room: Room) {
-    chat.open(room)
-    close()
-  }
-  const errorLine = error && (
-    <p className="error" role="alert">
-      {error}
-    </p>
+export function OnlineList({ chat }: { chat: Rooms }) {
+  const { members, me, active, status } = chat
+  const [filter, find] = useState('')
+  const up = status === 'up'
+  const roster = up ? members : undefined
+  const people = roster?.filter((m) => m.name.toLowerCase().includes(filter.trim().toLowerCase()))
+  return (
+    <section className="people" aria-label="在线成员">
+      <div className="people-heading">在线成员{up && active && <span>{number(active.onlineCount)}</span>}</div>
+      {((roster?.length || 0) > 8 || filter) && (
+        <SearchField value={filter} change={find} placeholder="搜索在线成员" />
+      )}
+      <div className="member-list">
+        {people?.map((person) => (
+          <div key={person.id}>
+            <span
+              className="online-face"
+              data-state={person.status || 'online'}
+              title={
+                person.dnd
+                  ? t('免打扰模式')
+                  : person.status === 'away'
+                    ? t('离开')
+                    : person.status === 'busy'
+                      ? t('忙碌')
+                      : t('在线')
+              }
+            >
+              <Avatar user={person} size={37} />
+            </span>
+            <b>{person.name}</b>
+            {person.dnd && <Moon size={13} aria-label="免打扰模式" />}
+            {person.id === me.id && <small>我</small>}
+          </div>
+        ))}
+        {!roster && (
+          <p className="hint">
+            {!up ? (
+              status === 'down' ? (
+                '正在重连…'
+              ) : (
+                '正在连接…'
+              )
+            ) : (
+              <button className="text-btn" onClick={() => void chat.reloadMembers()}>
+                刷新在线成员
+              </button>
+            )}
+          </p>
+        )}
+        {!people?.length && filter && roster && <p className="hint">未找到在线成员</p>}
+      </div>
+    </section>
   )
-  const settings = () => setPanel('settings')
-  if (panel === 'new' || panel === 'join') {
-    const adding = panel === 'new'
+}
+export function Panels({ chat, panel, setPanel, prefs, logout, jump, showPhoto, replyMessage }: Props) {
+  const { me, notice } = chat
+  const [busy, setBusy] = useState(false)
+  const [error, fail] = useState('')
+  const [details, fill] = useState(() => initialDetails(me))
+  const [cropping, setCropping] = useState(false)
+  const close = () => setPanel()
+  const back = () => setPanel('settings')
+  if (panel === 'search') return <SearchPanel chat={chat} close={close} jump={jump} showPhoto={showPhoto} />
+  if (panel === 'replies')
+    return replyMessage ? (
+      <RepliesPanel
+        key={replyMessage.id}
+        chat={chat}
+        target={replyMessage}
+        close={close}
+        jump={jump}
+        showPhoto={showPhoto}
+      />
+    ) : null
+  if (panel === 'account') return <AccountPanel chat={chat} close={close} logout={logout} />
+  if (panel === 'blocks') return <BlockPanel chat={chat} close={close} back={back} />
+  if (panel === 'moderation')
+    return <ModerationPanel chat={chat} close={close} back={back} showPhoto={showPhoto} />
+  if (panel === 'updates') return <UpdatePanel close={close} back={back} />
+  if (panel === 'profile')
     return (
-      <Dialog title={adding ? '创建房间' : '加入房间'} close={close}>
+      <Dialog title="个人资料" close={close}>
         <form
           className="panel-body"
-          onSubmit={(e) => {
+          onSubmit={async (e) => {
             e.preventDefault()
-            if (adding && !value.trim()) return setError('请输入房间名')
-            void run(async () =>
-              joined(adding ? await client.create(value.trim(), artId) : await client.join(value.trim())),
-            )
+            if (busy || cropping) return
+            setBusy(true)
+            try {
+              await chat.profile(validDetails(details))
+              close()
+              notice('个人资料已更新')
+            } catch (e) {
+              fail(errorText(e))
+            } finally {
+              setBusy(false)
+            }
           }}
         >
-          <div className="tabs">
-            <button type="button" aria-pressed={adding} onClick={() => setPanel('new')}>
-              <Plus size={17} />
-              创建房间
-            </button>
-            <button type="button" aria-pressed={!adding} onClick={() => setPanel('join')}>
-              <Users size={17} />
-              加入房间
-            </button>
-          </div>
-          {client.demo && (
-            <button type="button" className="demo-hint" onClick={() => setPanel('connect')}>
-              {offlineReview ? '仅在本机预览，消息不会同步' : '本机预览不会同步，登录后可邀请朋友'}{' '}
-              <ChevronRight size={14} />
-            </button>
+          <ProfileFields user={me} value={details} change={fill} editing={setCropping} />
+          {error && (
+            <p className="error" role="alert">
+              {error}
+            </p>
           )}
-          {adding ? (
-            <>
-              <label className="field">
-                房间名
-                <input
-                  required
-                  data-focus
-                  autoComplete="off"
-                  maxLength={32}
-                  placeholder="给房间起个名字"
-                  value={value}
-                  onChange={(e) => setValue(e.target.value)}
-                />
-              </label>
-              <div className="field">
-                房间封面
-                <ArtPicker rooms value={artId} change={setArt} />
-              </div>
-            </>
-          ) : (
-            <label className="field">
-              房间邀请码
-              <input
-                required
-                data-focus
-                autoCapitalize="characters"
-                spellCheck={false}
-                autoComplete="off"
-                maxLength={24}
-                placeholder="输入 12 位邀请码"
-                value={value}
-                onChange={(e) => setValue(e.target.value)}
-              />
-            </label>
-          )}
-          {errorLine}
-          <button className="primary" disabled={busy || !value.trim()}>
-            {busy ? <Spinner /> : adding ? '创建' : '加入'}
+          <button className="primary" disabled={busy || cropping}>
+            {busy ? <Spinner /> : '保存'}
           </button>
         </form>
       </Dialog>
     )
-  }
-  if (panel === 'profile')
-    return (
-      <Dialog title="我的头像" close={close} back={settings}>
-        <div className="panel-body">
-          <div className="identity">
-            <img className="avatar" src={art('avatar', artId)} width={64} height={64} alt="我的头像" />
-            <h3>{me.name}</h3>
-          </div>
-          <ArtPicker value={artId} change={setArt} />
-          {errorLine}
-          <button
-            className="primary"
-            disabled={busy}
-            onClick={() =>
-              void run(async () => {
-                await chat.profile(artId)
-                notice('头像已更新')
-                close()
-              })
-            }
-          >
-            {busy ? <Spinner /> : '保存'}
-          </button>
-        </div>
-      </Dialog>
-    )
+  if (panel === 'general') return <General back={back} close={close} />
   if (panel === 'settings')
     return (
-      <Dialog title="设置" close={close}>
+      <Dialog title="设置" close={close} className="preferences">
         <div className="panel-body">
           <button className="profile-row" onClick={() => setPanel('profile')}>
             <Avatar user={me} size={50} />
             <span>
               <b>{me.name}</b>
-              <small>更换头像</small>
+              <small>编辑个人资料</small>
             </span>
             <ChevronRight size={18} />
           </button>
           <div className="rows">
+            <Row icon={<Settings2 />} label="通用设置" onClick={() => setPanel('general')} />
+            <Row icon={<Bell />} label="消息提示音" onClick={prefs.alerts} checked={prefs.notifications} />
+            <Row icon={<AtSign />} label="@ 提示音" onClick={prefs.mentionAlerts} checked={prefs.mentions} />
+            <Row icon={<Volume2 />} label="操作音效" onClick={prefs.sounds} checked={prefs.effects} />
             <Row
               icon={prefs.dark ? <Moon /> : <Sun />}
               label="深色模式"
@@ -212,47 +202,23 @@ export function Panels(props: Props) {
             />
             <Row icon={<Settings2 />} label="省流量" onClick={prefs.dataSaver} checked={prefs.compact} />
             <p className="hint">
-              {prefs.compact ? '发送时将图片长边缩至 960 像素。' : '发送时将图片长边缩至 1,600 像素。'}
-              聊天中只加载缩略图。
+              发送照片时长边最多 {prefs.compact ? '960' : '1,600'} 像素，点开缩略图后加载大图。
             </p>
           </div>
           <div className="rows">
-            {client.demo ? (
-              <Row
-                label={offlineReview ? '预览说明' : '登录或注册'}
-                onClick={() => setPanel('connect')}
-                icon={<Cloud />}
-              />
-            ) : (
-              <>
-                <div className="server-label">
-                  <span>当前服务</span>
-                  <code>{client.base}</code>
-                  <CopyButton value={client.base} fail={setError} />
-                </div>
-                <Row label="退出登录" icon={<LogOut />} danger onClick={() => setPanel('exit')} />
-              </>
+            <Row label="我的收藏" icon={<Bookmark />} onClick={() => setPanel('saved')} />
+            <Row label="相册" icon={<Images />} onClick={() => setPanel('album')} />
+            <Row label="账号与安全" icon={<CircleUserRound />} onClick={() => setPanel('account')} />
+            <Row label="屏蔽名单" icon={<ShieldBan />} onClick={() => setPanel('blocks')} />
+            {me.moderator && (
+              <Row label="广场管理" icon={<ShieldCheck />} onClick={() => setPanel('moderation')} />
             )}
+            <Row label="版本与更新" icon={<Info />} onClick={() => setPanel('updates')} />
+            <Row label="退出登录" icon={<LogOut />} danger onClick={() => setPanel('exit')} />
           </div>
-          {errorLine}
-          <p className="app-version">Ducky Twister（太鸟转转转聊天室） · 0.1.0 内测版</p>
-        </div>
-      </Dialog>
-    )
-  if (panel === 'connect')
-    return (
-      <Dialog title="本机预览" close={close} className="small-dialog">
-        <div className="panel-body">
-          <p className="desc">这里的成员和历史消息是示例。你发送的内容只在当前预览中可见，离开后会清空。</p>
-          {!offlineReview && (
-            <button className="primary" onClick={logout}>
-              <Cloud size={18} />
-              连接服务
-            </button>
-          )}
-          <button className="text-btn" onClick={close}>
-            继续预览
-          </button>
+          <p className="app-version">
+            {brand()} · {version}
+          </p>
         </div>
       </Dialog>
     )
@@ -260,7 +226,7 @@ export function Panels(props: Props) {
     return (
       <Dialog title="退出登录？" close={close} className="small-dialog">
         <div className="panel-body">
-          <p className="desc">退出后会清除本机草稿和收藏。已发送的聊天记录仍保留在服务端。</p>
+          <p className="desc">退出后会清除本机草稿和收藏，聊天记录仍保留在广场。</p>
           <button className="primary destructive" onClick={logout}>
             退出登录
           </button>
@@ -270,140 +236,24 @@ export function Panels(props: Props) {
         </div>
       </Dialog>
     )
-  if (panel === 'saved' || panel === 'search' || panel === 'album')
-    return <HistoryPanel chat={chat} mode={panel} close={close} jump={jump} showPhoto={showPhoto} />
-  if (!active) return null
-  const room = active
   if (panel === 'info')
     return (
-      <Dialog title="房间信息" close={close} className="details">
+      <Dialog title="广场" className="details" close={close}>
         <div className="panel-body">
-          <div className="identity">
-            <Cover id={room.cover} size={66} />
-            <h3>{room.name}</h3>
-            <small>
-              {room.memberCount} 位成员 · {room.onlineCount} 人在线
-            </small>
-          </div>
-          <div className="rows">
-            <Row label="邀请成员" icon={<UserRoundPlus />} onClick={() => setPanel('invite')} />
-            <Row label="房间相册" icon={<Images />} onClick={() => setPanel('album')} />
-            <Row label="搜索聊天记录" icon={<Search />} onClick={() => setPanel('search')} />
-            <Row
-              label="置顶房间"
-              icon={pinned ? <PinOff /> : <Pin />}
-              onClick={() => chat.pin(room)}
-              checked={pinned}
-            />
-          </div>
-          <div className="member-list">
-            {members.map((person) => (
-              <div key={person.id}>
-                <Avatar user={person} size={33} />
-                <b>{person.name}</b>
-                {person.id === me.id && <small>我</small>}
-                {person.id === room.ownerId && <small>房主</small>}
-                <span className={person.online ? 'online' : ''}>{person.online ? '在线' : '离线'}</span>
-              </div>
-            ))}
-          </div>
-          {(!owner || room.memberCount === 1) && (
-            <Row
-              label={owner ? '解散房间' : '退出房间'}
-              danger
-              icon={<DoorOpen />}
-              onClick={() => setPanel('leave')}
-            />
-          )}
+          <p className="hint">广场消息对所有已注册成员可见。</p>
+          <OnlineList chat={chat} />
         </div>
       </Dialog>
     )
-  if (panel === 'invite')
-    return (
-      <Dialog title="邀请成员" close={close} back={() => setPanel('info')}>
-        <div className="panel-body">
-          <div className="identity">
-            <Cover id={room.cover} size={58} />
-            <h3>{room.name}</h3>
-          </div>
-          {client.demo ? (
-            <>
-              <p className="desc">当前是本机预览。登录后创建房间，就能用邀请码和朋友一起聊天。</p>
-              {offlineReview ? (
-                <button className="primary" onClick={close}>
-                  知道了
-                </button>
-              ) : (
-                <button className="primary" onClick={logout}>
-                  连接服务
-                </button>
-              )}
-            </>
-          ) : (
-            <>
-              <div className="invite">
-                <code>{room.code.match(/.{1,4}/g)?.join(' ')}</code>
-                <CopyButton value={room.code} label="复制邀请码" fail={setError} />
-              </div>
-              <p className="desc">
-                让朋友登录同一服务，在「加入房间」输入邀请码。持码者可以看到房间历史，请只分享给信任的人。
-              </p>
-              <div className="server-label">
-                <span>服务地址</span>
-                <code>{client.base}</code>
-                <CopyButton value={client.base} label="复制服务地址" fail={setError} />
-              </div>
-              {owner && (
-                <button className="text-btn" onClick={() => setPanel('rotate')}>
-                  <RefreshCw size={16} />
-                  更换邀请码
-                </button>
-              )}
-            </>
-          )}
-          {errorLine}
-        </div>
-      </Dialog>
-    )
-  const rotate = panel === 'rotate'
-  const action = rotate ? '更换邀请码' : owner ? '解散房间' : '退出房间'
   return (
-    <Dialog title={action + '？'} close={close} className="small-dialog">
-      <div className="panel-body">
-        <p className="desc">
-          {rotate
-            ? '旧邀请码将立即失效，已加入的成员不受影响。'
-            : owner
-              ? '所有消息和图片将永久删除，无法恢复。'
-              : '你将无法继续收发这个房间的消息。重新加入需要有效的邀请码。'}
-        </p>
-        {errorLine}
-        <button
-          className={'primary' + (rotate ? '' : ' destructive')}
-          disabled={busy}
-          onClick={() =>
-            void run(async () => {
-              if (rotate) {
-                const updated = await client.rotate(room.id)
-                chat.open(updated)
-                setPanel('invite')
-                notice('邀请码已更换')
-              } else {
-                await client.leave(room.id)
-                chat.select(0)
-                close()
-                await chat.refresh()
-              }
-            })
-          }
-        >
-          {busy ? <Spinner /> : action}
-        </button>
-        <button className="text-btn" onClick={close}>
-          取消
-        </button>
-      </div>
-    </Dialog>
+    <HistoryPanel
+      key={chat.revision}
+      chat={chat}
+      mode={panel}
+      close={close}
+      jump={jump}
+      showPhoto={showPhoto}
+    />
   )
 }
 
@@ -413,95 +263,78 @@ function HistoryPanel({
   close,
   jump,
   showPhoto,
-}: {
-  chat: Rooms
-  mode: 'search' | 'saved' | 'album'
-  close: () => void
-  jump: (m: Message) => void
-  showPhoto: (m: Message) => void
-}) {
+}: Pick<Props, 'chat' | 'jump' | 'showPhoto'> & { mode: 'saved' | 'album'; close: () => void }) {
   const photos = mode === 'album',
     book = mode === 'saved'
-  const [q, setQ] = useState('')
-  const [result, setResult] = useState<Message[]>([]),
-    [more, setMore] = useState(false),
-    [busy, setBusy] = useState(false)
-  const [before, older] = useState<number>(),
-    [error, setError] = useState('')
-  const { active, client, saved } = chat
+  const [q, search] = useState('')
+  const [result, setResult] = useState<Message[]>([])
+  const [more, paging] = useState(false)
+  const [busy, waiting] = useState(true)
+  const [before, older] = useState<number>()
+  const [error, fail] = useState('')
+  const { active, client, saved, recalled, removeSaved, profiles } = chat
+  const id = active?.id
   useEffect(() => {
-    if (book || !active) return
-    let alive = true
-    const timer = setTimeout(
-      async () => {
-        setBusy(true)
-        setError('')
-        try {
-          const page = await client.history(active.id, {
+    if (!id) return
+    let live = true
+    waiting(true)
+    const timer = setTimeout(async () => {
+      try {
+        fail('')
+        if (book) {
+          const index = new Map<number, Message>()
+          for (let i = 0; i < saved.length && live; i += 100) {
+            const page = await client.history(id, { ids: saved.slice(i, i + 100).join(',') })
+            for (const m of page.messages) if (!m.recalled) index.set(m.id, m)
+          }
+          if (!live) return
+          setResult(saved.map((key) => index.get(key)).filter((m): m is Message => !!m))
+          removeSaved(saved.filter((key) => !index.has(key)))
+        } else {
+          const page = await client.history(id, {
             limit: 30,
-            q: q.trim(),
-            images: photos ? 1 : undefined,
+            images: 1,
             before,
           })
-          if (alive) {
-            setMore(page.more)
-            setResult((old) => [...(before ? old : []), ...page.messages.slice().reverse()])
-          }
-        } catch (e) {
-          if (alive) setError(errorText(e))
-        } finally {
-          if (alive) setBusy(false)
+          if (!live) return
+          paging(page.more)
+          setResult((old) => [...(before ? old : []), ...page.messages.slice().reverse()])
         }
-      },
-      q ? 200 : 0,
-    )
+      } catch (e) {
+        if (live) fail(errorText(e))
+      } finally {
+        if (live) waiting(false)
+      }
+    }, 0)
     return () => {
-      alive = false
+      live = false
       clearTimeout(timer)
     }
-  }, [active?.id, client, book, q, before, photos])
-  const items = book
-    ? saved.filter(
-        (m) =>
-          (m.user.name + ' ' + m.text).toLowerCase().includes(q.trim().toLowerCase()) &&
-          chat.rooms.some((r) => r.id === m.roomId),
-      )
-    : result
+  }, [id, client, book, before, book ? saved : null, removeSaved])
+  const items = result
+    .filter((m) => !m.recalled && !recalled.has(m.id) && (!book || saved.includes(m.id)))
+    .map((m) => ({ ...m, user: profiles.get(m.user.id) || m.user }))
+    .filter((m) => !book || (m.user.name + ' ' + m.text).toLowerCase().includes(q.trim().toLowerCase()))
   return (
-    <Dialog
-      className="history-dialog"
-      title={photos ? '房间相册' : book ? '我的收藏' : '搜索消息'}
-      close={close}
-    >
+    <Dialog className="history-dialog" title={photos ? '相册' : '我的收藏'} close={close}>
       <div className="panel-body">
-        {!photos && (
-          <SearchField
-            placeholder={book ? '搜索我的收藏' : '搜索房间内的消息'}
-            value={q}
-            change={(v) => {
-              setQ(v)
-              older(undefined)
-            }}
-            auto
-          />
-        )}
-        {book && <p className="hint">仅保存在当前设备，退出登录后清空。</p>}
+        {!photos && <SearchField placeholder="搜索我的收藏" value={q} auto change={search} />}
+        {book && <p className="hint">收藏仅保存在这台设备，退出登录后清空。</p>}
         {error && <p className="error">{error}</p>}
         <div className={photos ? 'album' : 'found'}>
           {items.map((m) =>
             photos ? (
               <PhotoView key={m.id} message={m} client={client} open={() => showPhoto(m)} />
             ) : (
-              <div key={m.id} className="found-row">
+              <div key={m.id} className={m.voice ? 'found-row with-voice' : 'found-row'}>
                 <button onClick={() => jump(m)}>
                   <Avatar user={m.user} size={34} />
                   <span>
                     <b>{m.user.name}</b>
                     <small>
-                      {book ? chat.rooms.find((r) => r.id === m.roomId)?.name + ' · ' : ''}
                       {day(m.createdAt)} {time(m.createdAt)}
                     </small>
-                    <span>{excerpt(m)}</span>
+                    <span>{excerpt(m) || (m.voice ? '语音' : '')}</span>
                   </span>
                 </button>
                 {book && (
@@ -509,14 +342,19 @@ function HistoryPanel({
                     <Bookmark fill="currentColor" size={17} />
                   </IconButton>
                 )}
+                {m.voice && (
+                  <div className="search-media">
+                    <VoicePlayer message={m} client={client} />
+                  </div>
+                )}
               </div>
             ),
           )}
         </div>
-        {!items.length && !busy && !error && (
+        {!items.length && !busy && !error && !more && (
           <Empty
-            icon={photos ? <Images /> : book ? <Bookmark /> : <Search />}
-            title={q ? '没有找到相关消息' : photos ? '还没有图片' : book ? '还没有收藏' : '还没有消息'}
+            icon={photos ? <Images /> : <Bookmark />}
+            title={q ? '没有找到相关消息' : photos ? '还没有图片' : '还没有收藏'}
           />
         )}
         {busy ? (
@@ -525,7 +363,7 @@ function HistoryPanel({
           </div>
         ) : (
           more && (
-            <button className="text-btn" onClick={() => older(items.at(-1)?.id)}>
+            <button className="text-btn" onClick={() => older(result.at(-1)?.id)}>
               加载更多
             </button>
           )
@@ -534,12 +372,17 @@ function HistoryPanel({
     </Dialog>
   )
 }
-
 export function Lightbox({ chat, message, close }: { chat: Rooms; message: Message; close: () => void }) {
-  const saved = chat.saved.some((m) => m.id === message.id)
+  const saved = chat.saved.includes(message.id)
   return (
     <Dialog
-      title={message.user.name + ' · ' + day(message.createdAt) + ' ' + time(message.createdAt)}
+      title={
+        (chat.profiles.get(message.user.id) || message.user).name +
+        ' · ' +
+        day(message.createdAt) +
+        ' ' +
+        time(message.createdAt)
+      }
       close={close}
       className="lightbox"
     >

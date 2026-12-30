@@ -1,362 +1,247 @@
-﻿Unicode true
+Unicode true
 !include "MUI2.nsh"
 !include "FileFunc.nsh"
 !include "LogicLib.nsh"
-
-!ifndef CLIENT
-  !define CLIENT "."
-!endif
-!ifndef STAGE
-  !define STAGE "${CLIENT}\out\stage"
-!endif
-!ifndef FILELIST
-  !define FILELIST "${CLIENT}\out\stage-files.nsh"
-!endif
-!ifndef ARTIFACT
-  !define ARTIFACT "${CLIENT}\..\..\artifacts\windows"
-!endif
-
+!include "nsDialogs.nsh"
 !define APP_ID "com.duckytwister.chat.preview"
-!define APP_REG "Software\DuckyTwister\Chat\Preview\${APP_ID}"
-!define UNINSTALL_REG "Software\Microsoft\Windows\CurrentVersion\Uninstall\${APP_ID}"
-!define LEGACY_APP_REG "Software\DuckyTwister\Preview"
+!define APPS "Software\DuckyTwister\Chat\Preview"
 
-Name "Ducky Twister（太鸟转转转聊天室） 内测版"
-OutFile "${ARTIFACT}\Ducky Twister-0.1.0-windows-x64.exe"
+Name "$(ProductTitle)"
+!ifdef CANDIDATE_R4
+  OutFile "${ARTIFACT}\Ducky Twister-0.4.0-windows-x64-r4.exe"
+  VIProductVersion "0.4.0.4"
+  VIAddVersionKey "FileVersion" "0.4.0.4"
+  VIAddVersionKey "ProductVersion" "0.4.0 Preview R4"
+!else
+  OutFile "${ARTIFACT}\Ducky Twister-0.4.0-windows-x64.exe"
+  VIProductVersion "0.4.0.0"
+  VIAddVersionKey "FileVersion" "0.4.0.0"
+  VIAddVersionKey "ProductVersion" "0.4.0 Preview"
+!endif
 InstallDir "$LOCALAPPDATA\Programs\DuckyTwisterPreview"
 RequestExecutionLevel user
 SetCompressor /SOLID lzma
-VIProductVersion "0.1.0.0"
-VIAddVersionKey "ProductName" "Ducky Twister（太鸟转转转聊天室）"
-VIAddVersionKey "FileVersion" "0.1.0.0"
-VIAddVersionKey "ProductVersion" "0.1.0 Preview"
-VIAddVersionKey "FileDescription" "Ducky Twister（太鸟转转转聊天室） 内测安装程序"
+VIAddVersionKey "ProductName" "Ducky Twister（太鸟转转转）"
+VIAddVersionKey "FileDescription" "Ducky Twister（太鸟转转转） 内测安装程序"
 VIAddVersionKey "LegalCopyright" "DuckyTwister"
-!if /FileExists "${CLIENT}\..\..\assets\icon.ico"
-  Icon "${CLIENT}\..\..\assets\icon.ico"
-  UninstallIcon "${CLIENT}\..\..\assets\icon.ico"
-!endif
+!define MUI_ICON "${CLIENT}\..\..\assets\icon.ico"
+!define MUI_UNICON "${CLIENT}\..\..\assets\icon.ico"
 
-!include "${FILELIST}"
-
-; A substituted junction must never redirect deletion into another directory.
-!macro CheckFolder FOLDER
-  System::Call 'kernel32::GetFileAttributesW(w "${FOLDER}") i.r3'
-  ${If} $3 != -1
-    IntOp $3 $3 & 0x400
-    StrCmp $3 0 0 uninstall_redirected
-  ${EndIf}
-!macroend
-
-; Detect a held DLL or other in-use file before touching the executable.
-!macro CheckDeleteAccess TARGET
-  ${If} ${FileExists} "${TARGET}"
-    System::Call 'kernel32::CreateFileW(w "${TARGET}", i 0x10000, i 7, p 0, i 3, i 0, p 0) p.r3'
-    StrCmp $3 "-1" uninstall_busy
-    System::Call 'kernel32::CloseHandle(p r3)'
-  ${EndIf}
-!macroend
-
-Var IsTestInstall
-Var TestInstallDir
-Var SearchHandle
-Var SearchName
-Var TargetHasFiles
+Var Operation
+Var DialogMode
+Var Instances
+Var Existing
+Var Separate
 
 !define MUI_ABORTWARNING
-!define MUI_FINISHPAGE_RUN "$INSTDIR\DuckyTwister.exe"
-!define MUI_FINISHPAGE_RUN_TEXT "启动Ducky Twister"
 !insertmacro MUI_PAGE_WELCOME
+Page custom SelectInstance SetDirectory
+!define MUI_DIRECTORYPAGE_TEXT_TOP "$(DirectoryHint)"
+!insertmacro MUI_PAGE_DIRECTORY
 !insertmacro MUI_PAGE_INSTFILES
 !insertmacro MUI_PAGE_FINISH
 !insertmacro MUI_UNPAGE_CONFIRM
 !insertmacro MUI_UNPAGE_INSTFILES
+!insertmacro MUI_LANGUAGE "English"
 !insertmacro MUI_LANGUAGE "SimpChinese"
+!insertmacro MUI_LANGUAGE "TradChinese"
+!insertmacro MUI_LANGUAGE "Japanese"
+!insertmacro MUI_LANGUAGE "Korean"
+LangString ProductTitle ${LANG_ENGLISH} "Ducky Twister"
+LangString ProductTitle ${LANG_SIMPCHINESE} "太鸟转转转"
+LangString ProductTitle ${LANG_TRADCHINESE} "太鳥轉轉轉"
+LangString ProductTitle ${LANG_JAPANESE} "Ducky Twister"
+LangString ProductTitle ${LANG_KOREAN} "Ducky Twister"
+LangString DirectoryHint ${LANG_ENGLISH} "Select an existing installation to update it, or an empty local folder to create an independent instance."
+LangString DirectoryHint ${LANG_SIMPCHINESE} "请选择本地目录，可包含中文和空格。选择已有的 Ducky Twister 安装目录将更新该实例，选择空目录将创建独立实例，登录信息和收藏分别保存。"
+LangString DirectoryHint ${LANG_TRADCHINESE} "選擇已安裝的資料夾進行更新，或選擇空白資料夾新增獨立執行個體。"
+LangString DirectoryHint ${LANG_JAPANESE} "既存のインストール先を選んで更新するか、空のフォルダーに新しいアプリを作成します。"
+LangString DirectoryHint ${LANG_KOREAN} "기존 설치 폴더를 선택하면 업데이트하고 빈 폴더를 선택하면 독립된 앱을 설치합니다."
+LangString ChooseMode ${LANG_ENGLISH} "Installation type"
+LangString ChooseMode ${LANG_SIMPCHINESE} "选择安装方式"
+LangString ChooseMode ${LANG_TRADCHINESE} "選擇安裝方式"
+LangString ChooseMode ${LANG_JAPANESE} "インストール方法"
+LangString ChooseMode ${LANG_KOREAN} "설치 방법 선택"
+LangString ChooseHint ${LANG_ENGLISH} "Update an installation or use another account in a new folder."
+LangString ChooseHint ${LANG_SIMPCHINESE} "更新已有实例，或在新目录中登录其他账号。"
+LangString ChooseHint ${LANG_TRADCHINESE} "更新現有版本或在新資料夾登入其他帳號。"
+LangString ChooseHint ${LANG_JAPANESE} "更新するか、別のフォルダーで他のアカウントを使えます。"
+LangString ChooseHint ${LANG_KOREAN} "업데이트하거나 새 폴더에서 다른 계정으로 로그인하세요."
+LangString ExistingOption ${LANG_ENGLISH} "Update this installation and keep sign-in and favorites"
+LangString ExistingOption ${LANG_SIMPCHINESE} "更新已有实例，保留该目录的登录信息和收藏"
+LangString ExistingOption ${LANG_TRADCHINESE} "更新並保留登入資訊和收藏"
+LangString ExistingOption ${LANG_JAPANESE} "ログイン情報とお気に入りを保持して更新"
+LangString ExistingOption ${LANG_KOREAN} "로그인 정보와 즐겨찾기를 유지하고 업데이트"
+LangString NewOption ${LANG_ENGLISH} "Install a separate copy without changing other installations"
+LangString NewOption ${LANG_SIMPCHINESE} "安装独立实例，其他实例保持不变"
+LangString NewOption ${LANG_TRADCHINESE} "另行安裝，不影響其他版本"
+LangString NewOption ${LANG_JAPANESE} "他のアプリに影響しない別のコピーをインストール"
+LangString NewOption ${LANG_KOREAN} "다른 설치에 영향을 주지 않는 독립 앱 설치"
+LangString NextFolder ${LANG_ENGLISH} "Only the installation in the folder selected on the next page will be updated."
+LangString NextFolder ${LANG_SIMPCHINESE} "下一步可选择其他磁盘和目录。若选择已有安装目录，只会更新该目录。"
+LangString NextFolder ${LANG_TRADCHINESE} "下一步可選其他磁碟和資料夾。只會更新選定的安裝。"
+LangString NextFolder ${LANG_JAPANESE} "次の画面で選択したフォルダーだけが更新されます。"
+LangString NextFolder ${LANG_KOREAN} "다음 화면에서 선택한 폴더만 업데이트합니다."
+LangString MissingRuntime ${LANG_ENGLISH} "Install .NET Framework 4.8 or later first."
+LangString MissingRuntime ${LANG_SIMPCHINESE} "请先安装 .NET Framework 4.8 或更新版本，再重试安装。"
+LangString MissingRuntime ${LANG_TRADCHINESE} "請先安裝 .NET Framework 4.8 或更新版本。"
+LangString MissingRuntime ${LANG_JAPANESE} ".NET Framework 4.8 以降をインストールしてください."
+LangString MissingRuntime ${LANG_KOREAN} ".NET Framework 4.8 이상을 먼저 설치하세요."
+LangString PrepareFailed ${LANG_ENGLISH} "Check temporary files, write access and available disk space."
+LangString PrepareFailed ${LANG_SIMPCHINESE} "无法准备安装文件，请检查临时目录、可写权限和剩余空间。"
+LangString PrepareFailed ${LANG_TRADCHINESE} "請檢查暫存資料夾、寫入權限和可用空間。"
+LangString PrepareFailed ${LANG_JAPANESE} "一時フォルダー、書き込み権限、空き容量を確認してください。"
+LangString PrepareFailed ${LANG_KOREAN} "임시 폴더, 쓰기 권한 및 여유 공간을 확인하세요."
+
 
 Function .onInit
-  StrCpy $IsTestInstall "0"
-  StrCpy $TestInstallDir ""
+  SetRegView 64
+  SetShellVarContext current
+  StrCpy $Operation "install"
   ${GetParameters} $R0
   ClearErrors
-  ${GetOptions} "$R0" "/TEST=" $TestInstallDir
-  IfErrors normal_install_path
-
-  StrCpy $IsTestInstall "1"
-  StrCmp $TestInstallDir "" invalid_test_path
+  ${GetOptions} "$R0" "/TESTUPGRADE=" $R1
+  ${IfNot} ${Errors}
+    StrCpy $Operation "upgrade-test"
+    StrCpy $INSTDIR "$R1"
+    Return
+  ${EndIf}
   ClearErrors
-  CreateDirectory "$TestInstallDir"
-  IfErrors invalid_test_path
-  GetFullPathName $INSTDIR "$TestInstallDir"
-  StrCmp $INSTDIR "$LOCALAPPDATA\Programs\DuckyTwisterPreview" invalid_test_path
-  IfErrors invalid_test_path
-  StrCpy $TargetHasFiles "0"
-  FindFirst $SearchHandle $SearchName "$INSTDIR\*"
-  IfErrors test_path_empty
-test_path_scan:
-  StrCmp $SearchName "." test_path_next
-  StrCmp $SearchName ".." test_path_next
-  StrCpy $TargetHasFiles "1"
-  Goto test_path_done
-test_path_next:
-  FindNext $SearchHandle $SearchName
-  StrCmp $SearchName "" test_path_done
-  Goto test_path_scan
-test_path_done:
-  FindClose $SearchHandle
-  StrCmp $TargetHasFiles "0" test_path_empty
-  MessageBox MB_ICONSTOP|MB_OK "/TEST 目标目录必须为空：$INSTDIR" /SD IDOK
-  SetErrorLevel 30
+  ${GetOptions} "$R0" "/TEST=" $R1
+  ${IfNot} ${Errors}
+    StrCpy $Operation "fresh-test"
+    StrCpy $INSTDIR "$R1"
+    Return
+  ${EndIf}
+  ClearErrors
+  ReadEnvStr $R1 "DUCKYTWISTER_TEST_ONLY"
+  StrCmp $R1 "" +3
+  SetErrorLevel 31
   Abort
-test_path_empty:
-  Return
-
-normal_install_path:
-  StrCpy $INSTDIR "$LOCALAPPDATA\Programs\DuckyTwisterPreview"
-  SetRegView 64
+  ClearErrors
   ReadRegDWORD $R0 HKLM "SOFTWARE\Microsoft\NET Framework Setup\NDP\v4\Full" "Release"
-  IfErrors missing_dotnet_framework_48
-  IntCmp $R0 528040 dotnet_framework_48_ready missing_dotnet_framework_48 dotnet_framework_48_ready
-dotnet_framework_48_ready:
-  Goto check_legacy_install
-missing_dotnet_framework_48:
-  MessageBox MB_ICONSTOP|MB_OK "安装Ducky Twister需要 .NET Framework 4.8 或更新版本。Windows 10/11 通常已包含该运行环境。请先通过 Windows 更新补齐运行环境后再安装；此安装程序不会静默安装全局依赖。" /SD IDOK
-  SetErrorLevel 30
-  Abort
-
-check_legacy_install:
-  ; This path belonged to an earlier prototype. It stays untouched so its
-  ; uninstaller cannot remove files that the new installer does not own.
-  SetRegView 32
-  ReadRegStr $R0 HKCU "${LEGACY_APP_REG}" "InstallDir"
-  IfErrors check_current_install
-  StrCmp $R0 "" check_current_install
-  MessageBox MB_ICONINFORMATION|MB_OK "检测到旧版Ducky Twister，位于：$R0$\r$\n$\r$\n新版会安装到独立目录，不会覆盖或删除旧版文件、快捷方式或注册表。旧版可稍后从 Windows 设置的‘应用’中单独卸载。" /SD IDOK
-
-check_current_install:
-  SetRegView 64
-  IfFileExists "$INSTDIR\.duckytwister-preview-install" current_marker_found no_install_marker
-current_marker_found:
-  ClearErrors
-  FileOpen $R0 "$INSTDIR\.duckytwister-preview-install" r
-  IfErrors invalid_existing_install
-  FileRead $R0 $R1
-  FileClose $R0
-  StrCmp $R1 "${APP_ID}" 0 invalid_existing_install
-  IfFileExists "$INSTDIR\Uninstall.exe" check_current_registry invalid_existing_install
-
-no_install_marker:
-  StrCpy $TargetHasFiles "0"
-  FindFirst $SearchHandle $SearchName "$INSTDIR\*"
-  IfErrors check_current_registry
-new_install_path_scan:
-  StrCmp $SearchName "." new_install_path_next
-  StrCmp $SearchName ".." new_install_path_next
-  StrCpy $TargetHasFiles "1"
-  Goto new_install_path_done
-new_install_path_next:
-  FindNext $SearchHandle $SearchName
-  StrCmp $SearchName "" new_install_path_done
-  Goto new_install_path_scan
-new_install_path_done:
-  FindClose $SearchHandle
-  StrCmp $TargetHasFiles "0" check_current_registry
-  Goto invalid_existing_install
-
-check_current_registry:
-  System::Call 'advapi32::RegOpenKeyExW(p 0x80000001, w "${APP_REG}", i 0, i 0x20019, *p .r0) i.r1'
-  StrCmp $1 2 no_current_registry
-  StrCmp $1 0 current_registry_found invalid_registry_state
-current_registry_found:
-  System::Call 'advapi32::RegCloseKey(p $0)'
-  ReadRegStr $R0 HKCU "${APP_REG}" "InstallMarker"
-  StrCmp $R0 "${APP_ID}" 0 invalid_registry_state
-  IfFileExists "$INSTDIR\.duckytwister-preview-install" 0 invalid_registry_state
-  IfFileExists "$INSTDIR\Uninstall.exe" 0 invalid_registry_state
-  ReadRegStr $R0 HKCU "${APP_REG}" "InstallDir"
-  StrCmp $R0 "$INSTDIR" 0 invalid_registry_state
-  Return
-no_current_registry:
-  IfFileExists "$INSTDIR\.duckytwister-preview-install" invalid_registry_state
-  Return
-
-invalid_test_path:
-  MessageBox MB_ICONSTOP|MB_OK "无法使用 /TEST 目标目录。请指定可写的空目录，例如：/TEST=$\"D:\DuckyTwister-Test$\"。" /SD IDOK
-  SetErrorLevel 30
-  Abort
-invalid_existing_install:
-  MessageBox MB_ICONSTOP|MB_OK "安装目录已包含其他文件，安装程序不会覆盖：$INSTDIR$\r$\n$\r$\n请先确认并清空该目录，或联系管理员。" /SD IDOK
-  SetErrorLevel 30
-  Abort
-invalid_registry_state:
-  MessageBox MB_ICONSTOP|MB_OK "Ducky Twister的安装注册信息与目标目录不一致。为了避免覆盖其他程序或注册表，本次安装已停止。" /SD IDOK
-  SetErrorLevel 30
-  Abort
+  ${If} ${Errors}
+  ${OrIf} $R0 < 528040
+    MessageBox MB_ICONSTOP|MB_OK "$(MissingRuntime)" /SD IDOK
+    SetErrorLevel 30
+    Abort
+  ${EndIf}
 FunctionEnd
 
-Section "DuckyTwister" SEC_MAIN
-  SetShellVarContext current
+Function SelectInstance
+  StrCmp $Operation "install" 0 skip
+  !insertmacro MUI_HEADER_TEXT "$(ChooseMode)" "$(ChooseHint)"
+  nsDialogs::Create 1018
+  Pop $0
+  ${NSD_CreateRadioButton} 0 4u 100% 12u "$(ExistingOption)"
+  Pop $Existing
+  ${NSD_CreateDropList} 12u 24u 94% 80u ""
+  Pop $Instances
+  ${NSD_CreateRadioButton} 0 58u 100% 12u "$(NewOption)"
+  Pop $Separate
+  ${NSD_CreateLabel} 12u 78u 94% 36u "$(NextFolder)"
+  Pop $0
+  StrCpy $0 0
+  StrCpy $1 0
+  scan:
+    EnumRegKey $2 HKCU "${APPS}" $0
+    StrCmp $2 "" scanned
+    IntOp $0 $0 + 1
+    ReadRegStr $3 HKCU "${APPS}\$2" "InstallMarker"
+    StrCmp $3 "${APP_ID}" 0 scan
+    ReadRegStr $3 HKCU "${APPS}\$2" "InstallDir"
+    StrCmp $3 "" scan
+    ${NSD_CB_AddString} $Instances "$3"
+    IntOp $1 $1 + 1
+    Goto scan
+  scanned:
+  StrCmp $1 0 skip
+  ${NSD_CB_SetSelectionIndex} $Instances 0
+  ${NSD_Check} $Existing
+  nsDialogs::Show
+  Return
+  skip:
+    Abort
+FunctionEnd
 
-  StrCmp $IsTestInstall "1" install_payload
-  IfFileExists "$INSTDIR\.duckytwister-preview-install" 0 install_payload
-  IfFileExists "$INSTDIR\Uninstall.exe" 0 install_payload
+Function SetDirectory
+  ${NSD_GetState} $Existing $0
+  ${If} $0 == ${BST_CHECKED}
+    ${NSD_GetText} $Instances $INSTDIR
+  ${Else}
+    StrCpy $0 2
+    next:
+      StrCpy $INSTDIR "$LOCALAPPDATA\Programs\DuckyTwisterPreview-$0"
+      IntOp $0 $0 + 1
+      IfFileExists "$INSTDIR\*.*" next
+  ${EndIf}
+FunctionEnd
+
+; Only execute the helper embedded in this installer, never the destination's
+; Uninstall.exe, even during a legacy upgrade or interrupted transaction.
+!macro Deploy
+  SetOutPath "$PLUGINSDIR"
+  File "${HELPER}\Deployment.exe"
+  File "${HELPER}\Deployment.exe.config"
   ClearErrors
-  ExecWait '"$INSTDIR\Uninstall.exe" /S _?=$INSTDIR' $R0
-  IfErrors previous_install_cleanup_failed
-  StrCmp $R0 "0" verify_previous_install_removed
-  MessageBox MB_ICONSTOP|MB_OK "卸载旧版Ducky Twister失败，安装已停止。请关闭Ducky Twister后重试。" /SD IDOK
-  SetErrorLevel 30
+  FileOpen $0 "$PLUGINSDIR\target.txt" w
+  FileWriteUTF16LE /BOM $0 "$INSTDIR"
+  FileClose $0
+  IfErrors failed
+  StrCpy $DialogMode "interactive"
+  IfSilent 0 +2
+  StrCpy $DialogMode "silent"
+  ClearErrors
+  ExecWait '"$PLUGINSDIR\Deployment.exe" $Operation $DialogMode' $0
+  IfErrors failed
+  SetErrorLevel $0
+  StrCmp $0 0 complete
+  ; The user already cancelled the Retry dialog, so exit quietly instead
+  ; of presenting an additional "installation aborted" error page.
+  StrCmp $0 32 0 +2
+  Quit
   Abort
-verify_previous_install_removed:
-  IfFileExists "$INSTDIR\.duckytwister-preview-install" previous_install_cleanup_failed
-  IfFileExists "$INSTDIR\DuckyTwister.exe" previous_install_cleanup_failed
-  Delete "$INSTDIR\Uninstall.exe"
-  StrCpy $TargetHasFiles "0"
-  FindFirst $SearchHandle $SearchName "$INSTDIR\*"
-  IfErrors install_payload
-previous_install_scan:
-  StrCmp $SearchName "." previous_install_next
-  StrCmp $SearchName ".." previous_install_next
-  StrCpy $TargetHasFiles "1"
-  Goto previous_install_done
-previous_install_next:
-  FindNext $SearchHandle $SearchName
-  StrCmp $SearchName "" previous_install_done
-  Goto previous_install_scan
-previous_install_done:
-  FindClose $SearchHandle
-  StrCmp $TargetHasFiles "0" install_payload
-previous_install_cleanup_failed:
-  MessageBox MB_ICONSTOP|MB_OK "旧版卸载后仍有文件留在安装目录。为避免覆盖这些文件，本次安装已停止：$INSTDIR" /SD IDOK
-  SetErrorLevel 30
-  Abort
+  failed:
+    MessageBox MB_ICONSTOP|MB_OK "$(PrepareFailed)" /SD IDOK
+    SetErrorLevel 30
+    Abort
+  complete:
+!macroend
 
-install_payload:
-  SetOutPath "$INSTDIR"
-  !insertmacro InstallPayload
-  WriteUninstaller "$INSTDIR\Uninstall.exe"
-  FileOpen $R0 "$INSTDIR\.duckytwister-preview-install" w
-  FileWrite $R0 "${APP_ID}"
-  FileClose $R0
-
-  StrCmp $IsTestInstall "1" mark_test_install
-
-  StrCpy $R0 "$SMPROGRAMS\Ducky Twister（内测）"
-  CreateDirectory "$R0"
-  IfFileExists "$R0\Ducky Twister（内测）.lnk" shortcut_start_menu_exists
-  CreateShortcut "$R0\Ducky Twister（内测）.lnk" "$INSTDIR\DuckyTwister.exe" "" "$INSTDIR\DuckyTwister.exe"
-  FileOpen $R1 "$INSTDIR\.owns-start-menu-shortcut" w
-  FileWrite $R1 "1"
-  FileClose $R1
-shortcut_start_menu_exists:
-
-  IfFileExists "$DESKTOP\Ducky Twister（内测）.lnk" shortcut_desktop_exists
-  CreateShortcut "$DESKTOP\Ducky Twister（内测）.lnk" "$INSTDIR\DuckyTwister.exe" "" "$INSTDIR\DuckyTwister.exe"
-  FileOpen $R1 "$INSTDIR\.owns-desktop-shortcut" w
-  FileWrite $R1 "1"
-  FileClose $R1
-shortcut_desktop_exists:
-
-  WriteRegStr HKCU "${APP_REG}" "InstallMarker" "${APP_ID}"
-  WriteRegStr HKCU "${APP_REG}" "InstallDir" "$INSTDIR"
-  WriteRegStr HKCU "${UNINSTALL_REG}" "DisplayName" "Ducky Twister（太鸟转转转聊天室） 内测版"
-  WriteRegStr HKCU "${UNINSTALL_REG}" "DisplayVersion" "0.1.0"
-  WriteRegStr HKCU "${UNINSTALL_REG}" "Publisher" "DuckyTwister"
-  WriteRegStr HKCU "${UNINSTALL_REG}" "InstallLocation" "$INSTDIR"
-  WriteRegStr HKCU "${UNINSTALL_REG}" "UninstallString" '"$INSTDIR\Uninstall.exe"'
-  WriteRegStr HKCU "${UNINSTALL_REG}" "QuietUninstallString" '"$INSTDIR\Uninstall.exe" /S'
-  WriteRegDWORD HKCU "${UNINSTALL_REG}" "NoModify" 1
-  WriteRegDWORD HKCU "${UNINSTALL_REG}" "NoRepair" 1
-  Goto install_done
-
-mark_test_install:
-  FileOpen $R0 "$INSTDIR\.duckytwister-test-install" w
-  FileWrite $R0 "1"
-  FileClose $R0
-
-install_done:
+Section "DuckyTwister"
+  InitPluginsDir
+  SetOutPath "$PLUGINSDIR\payload"
+  File /r "${STAGE}\*.*"
+  WriteUninstaller "$PLUGINSDIR\payload\Uninstall.exe"
+  !insertmacro Deploy
 SectionEnd
 
 Function un.onInit
-  SetShellVarContext current
-  SetRegView 64
-  ; NSIS runs a temp copy. INSTDIR points to the original installation.
-  StrCpy $IsTestInstall "0"
-  StrCmp $INSTDIR "" invalid_uninstaller_path
-  ClearErrors
-  GetFullPathName $R2 "$INSTDIR"
-  IfErrors invalid_uninstaller_path
-  StrCpy $INSTDIR "$R2"
-  FileOpen $R0 "$INSTDIR\.duckytwister-preview-install" r
-  IfErrors invalid_uninstaller_path
-  FileRead $R0 $R1
-  FileClose $R0
-  StrCmp $R1 "${APP_ID}" 0 invalid_uninstaller_path
-
-  IfFileExists "$INSTDIR\.duckytwister-test-install" test_uninstaller_path
-  StrCmp $INSTDIR "$LOCALAPPDATA\Programs\DuckyTwisterPreview" 0 invalid_uninstaller_path
-  ReadRegStr $R0 HKCU "${APP_REG}" "InstallDir"
-  StrCmp $R0 "$INSTDIR" 0 invalid_uninstaller_path
-  ReadRegStr $R0 HKCU "${APP_REG}" "InstallMarker"
-  StrCmp $R0 "${APP_ID}" uninstaller_path_valid invalid_uninstaller_path
-
-test_uninstaller_path:
-  StrCmp $INSTDIR "$LOCALAPPDATA\Programs\DuckyTwisterPreview" invalid_uninstaller_path
-  FileOpen $R0 "$INSTDIR\.duckytwister-test-install" r
-  IfErrors invalid_uninstaller_path
-  FileRead $R0 $R1
-  FileClose $R0
-  StrCmp $R1 "1" 0 invalid_uninstaller_path
-  StrCpy $IsTestInstall "1"
-  Goto uninstaller_path_valid
-
-invalid_uninstaller_path:
-  MessageBox MB_ICONSTOP|MB_OK "此目录缺少有效的Ducky Twister安装标记。卸载已停止，文件保持原样。" /SD IDOK
+  ; The temporary NSIS copy receives the original location in $INSTDIR.
+  ; Do not recalculate it from $EXEDIR (the temporary directory).
+  StrCmp "$EXEFILE" "Uninstall.exe" 0 +4
+  StrCmp "$EXEDIR" "$INSTDIR" +3
   SetErrorLevel 31
   Abort
-uninstaller_path_valid:
+  ReadEnvStr $R1 "DUCKYTWISTER_TEST_ONLY"
+  StrCmp $R1 "" normal
+  StrCmp $INSTDIR $R1 checked
+  SetErrorLevel 31
+  Abort
+  checked:
+  IfFileExists "$INSTDIR\.duckytwister-test-install" normal
+  SetErrorLevel 31
+  Abort
+  normal:
+  StrCpy $Operation "remove"
+  IfFileExists "$INSTDIR\.duckytwister-test-install" 0 done
+  StrCpy $Operation "remove-test"
+  StrCmp "$EXEPATH" "$INSTDIR\Uninstall.exe" 0 done
+  StrCpy $Operation "inplace-test"
+  done:
 FunctionEnd
 
 Section "Uninstall"
-  SetShellVarContext current
-  SetOutPath "$TEMP"
-  !insertmacro CheckUninstallPaths
-  Delete "$INSTDIR\DuckyTwister.exe"
-  IfFileExists "$INSTDIR\DuckyTwister.exe" uninstall_busy
-  !insertmacro UninstallPayload
-  !insertmacro RemoveEmptyDirs
-  StrCmp $IsTestInstall "1" test_uninstall normal_uninstall
-
-test_uninstall:
-  Delete "$INSTDIR\.duckytwister-test-install"
-  Goto uninstall_clean
-
-normal_uninstall:
-  DeleteRegKey HKCU "${APP_REG}"
-  DeleteRegKey HKCU "${UNINSTALL_REG}"
-  IfFileExists "$INSTDIR\.owns-start-menu-shortcut" 0 skip_start_menu_shortcut
-  Delete "$SMPROGRAMS\Ducky Twister（内测）\Ducky Twister（内测）.lnk"
-  Delete "$INSTDIR\.owns-start-menu-shortcut"
-  RMDir "$SMPROGRAMS\Ducky Twister（内测）"
-skip_start_menu_shortcut:
-  IfFileExists "$INSTDIR\.owns-desktop-shortcut" 0 skip_desktop_shortcut
-  Delete "$DESKTOP\Ducky Twister（内测）.lnk"
-  Delete "$INSTDIR\.owns-desktop-shortcut"
-skip_desktop_shortcut:
-
-uninstall_clean:
-  Delete "$INSTDIR\.duckytwister-preview-install"
-  ; In upgrade mode (_?=...) the parent removes the old uninstaller.
-  Delete "$INSTDIR\Uninstall.exe"
-  RMDir "$INSTDIR"
-  SetErrorLevel 0
-  Goto uninstall_done
-uninstall_redirected:
-  MessageBox MB_ICONSTOP|MB_OK "安装目录已被重定向。为保护其他文件，卸载已停止。" /SD IDOK
-  SetErrorLevel 33
-  Abort
-uninstall_busy:
-  MessageBox MB_ICONSTOP|MB_OK "程序文件被占用。请关闭Ducky Twister后重新卸载。" /SD IDOK
-  SetErrorLevel 32
-  Abort
-uninstall_done:
+  InitPluginsDir
+  !insertmacro Deploy
 SectionEnd

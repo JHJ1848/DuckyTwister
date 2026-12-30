@@ -1,0 +1,65 @@
+.preferences .panel-body {
+  gap: 14px;
+}
+.preferences .row-btn {
+  min-height: 46px;
+  padding-block: 9px;
+}
+.preferences .profile-row {
+  padding-block: 6px 10px;
+}
+.message-menu.safety-menu {
+  width: min(222px, calc(100vw - 18px));
+}
+.safety-menu button:not(.menu-return) .lucide-chevron-right {
+  margin-left: auto;
+}
+.safety-menu p {
+  font-size: 13px;
+  line-height: 1.65;
+  color: var(--muted);
+  padding: 6px 12px 10px;
+}
+.safety-menu .menu-return {
+  font-weight: 600;
+}
+.safety-menu p.danger {
+  color: var(--red);
+}
+.send-status {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  color: var(--muted);
+  font-size: 13px;
+  text-align: center;
+  margin: 0 5px 8px;
+  flex-wrap: wrap;
+}
+.post-error button {
+  flex: none;
+  min-height: 30px;
+}
+.version-card {
+  display: grid;
+  justify-items: center;
+  gap: 6px;
+  padding: 10px 0 16px;
+}
+.version-card .logo {
+  margin-bottom: 6px;
+}
+.update-panel .digest {
+  word-break: break-all;
+  font:
+    12px/1.5 ui-monospace,
+    monospace;
+}
+.update-panel a {
+  text-decoration: none;
+  text-align: center;
+}
+.update-panel .hint {
+  line-height: 1.7;
+}

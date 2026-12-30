@@ -1,0 +1,4 @@
+"CFBundleDisplayName" = "Ducky Twister";
+"NSPhotoLibraryUsageDescription" = "Choose a photo to share in chat.";
+"NSMicrophoneUsageDescription" = "Record a voice message when you tap the microphone.";
+"NSCameraUsageDescription" = "Take a photo to share in chat.";

@@ -1,0 +1,156 @@
+.dialog.governance {
+  width: min(488px, 94vw);
+  --gov-pad: clamp(15px, 5vw, 24px);
+}
+.governance-tools,
+.governance-person,
+.governance-action > div,
+.governance-confirm label {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+.governance-tools {
+  flex: none;
+  margin: 0 var(--gov-pad) 10px;
+}
+.governance-tools .icon-btn {
+  width: 42px;
+  height: 44px;
+}
+.governance-tabs,
+.governance-options,
+.governance-confirm > div {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+.governance-tabs {
+  flex: 1;
+  background: var(--input);
+  border-radius: 14px;
+  padding: 3px;
+}
+.governance-tabs button,
+.governance-options button {
+  min-height: 42px;
+  color: var(--muted);
+  border-radius: 11px;
+  font-size: 13px;
+  font-weight: 500;
+}
+.governance-tabs button[aria-pressed='true'] {
+  color: var(--mint);
+  background: var(--panel);
+  box-shadow: 0 1px 4px #0001;
+  font-weight: 600;
+}
+.governance .governance-list {
+  min-height: clamp(0px, calc(var(--app-height) - 178px - var(--top) - var(--bottom)), min(310px, 38vh));
+  padding: 0 var(--gov-pad) var(--gov-pad);
+  gap: 0;
+  font-size: 14px;
+  overflow-wrap: anywhere;
+}
+.governance-list > .empty,
+.governance-list > .loading {
+  margin: auto;
+}
+.governance-list > article,
+.governance-list > .governance-person {
+  padding: 14px 0;
+  min-width: 0;
+}
+.governance-list > * + * {
+  border-top: 1px solid var(--line);
+}
+.governance-person > b,
+.governance-person > div {
+  flex: 1;
+  min-width: 0;
+}
+.governance-person > div {
+  display: grid;
+  gap: 2px;
+}
+.governance-person time {
+  flex: none;
+}
+.governance-review,
+.governance-confirm {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 12px;
+}
+.governance-review p {
+  white-space: pre-wrap;
+  line-height: 1.65;
+}
+.governance-review .chat-photo {
+  max-width: min(100%, 180px);
+  max-height: 160px;
+  border-radius: 12px;
+}
+.governance-review .chat-photo img {
+  object-fit: contain;
+}
+.governance-reason {
+  display: grid;
+  gap: 4px;
+  padding: 10px 13px;
+  background: var(--input);
+  border-radius: 12px;
+}
+.governance-options {
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 7px;
+}
+.governance-options button {
+  color: var(--text);
+  border: 1px solid var(--border);
+}
+.governance-options button[aria-pressed='true'],
+.governance-options button:not(:disabled):hover {
+  color: var(--mint);
+  background: var(--selected);
+  border-color: var(--mint);
+}
+.governance-confirm {
+  scroll-margin-block: 12px;
+  padding: 13px;
+  border-radius: 14px;
+  background: var(--input);
+  font-size: 13px;
+}
+.governance-person + .governance-confirm {
+  margin-top: 12px;
+}
+.governance-confirm select {
+  font: inherit;
+  font-size: 16px;
+  height: 44px;
+  padding: 0 10px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--panel);
+  color: var(--strong);
+  outline-color: var(--mint);
+}
+.governance-confirm > div {
+  grid-template-columns: minmax(0, 1fr) minmax(0, 2fr);
+  gap: 8px;
+}
+.governance-confirm button {
+  padding-inline: 5px;
+}
+.governance-action p {
+  font-size: 13px;
+  margin-top: 6px;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+@media (max-width: 455px) {
+  .governance-options {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}

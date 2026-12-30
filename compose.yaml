@@ -1,7 +1,7 @@
 name: duckytwister-chat
 services:
   chat:
-    image: duckytwister-chat:0.1.0-preview
+    image: duckytwister-chat:0.4.0
     build:
       context: .
       args:
@@ -20,8 +20,18 @@ services:
     tmpfs:
       - /tmp:size=64m,noexec,nosuid
     environment:
+      DEPLOYMENT_MODE: ${DEPLOYMENT_MODE:-production}
       PUBLIC_ORIGIN: ${PUBLIC_ORIGIN:-}
+      PUBLIC_PATH: ${PUBLIC_PATH:-}
+      ALLOW_LOGIN_ONLY: ${ALLOW_LOGIN_ONLY:-0}
+      MODERATOR_IDS: ${MODERATOR_IDS:-}
       TRUST_PROXY: ${TRUST_PROXY:-0}
+      MAIL_MODE: ${MAIL_MODE:-disabled}
+      SMTP_HOST: ${SMTP_HOST:-}
+      SMTP_PORT: ${SMTP_PORT:-465}
+      SMTP_USER: ${SMTP_USER:-}
+      SMTP_PASS: ${SMTP_PASS:-}
+      SMTP_FROM: ${SMTP_FROM:-}
       REGISTRATION: ${REGISTRATION:-closed}
       REGISTER_INVITE: ${REGISTER_INVITE:-}
       MAX_DB_MIB: ${MAX_DB_MIB:-2048}

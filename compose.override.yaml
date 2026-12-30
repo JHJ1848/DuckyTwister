@@ -1,0 +1,5 @@
+services:
+  chat:
+    build:
+      args:
+        WEB_ROOT: output/server-web

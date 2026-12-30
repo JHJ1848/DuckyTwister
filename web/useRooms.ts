@@ -1,139 +1,200 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import type { Client, Incoming, Link, Message, Room, User } from './model'
-import { cache, errorText, params } from './model'
+import { useCallback, useEffect, useRef, useState } from 'react'
+import type { Client, Incoming, Link, Member, Message, Profile, Room, User } from './model'
+import { cache, errorText } from './model'
+import { play } from './sounds'
 
-type Notifier = (text: string) => void
-const thin = () => window.matchMedia('(max-width: 759px)').matches
-function order(room: Room) {
-  return room.lastMessage?.createdAt || room.createdAt
+function savedKeys(key: string) {
+  // 0.2 stored complete snapshots, including quotes. Keep references only.
+  const old = cache.get<(number | Message)[]>(key, [])
+  if (!Array.isArray(old)) return []
+  const ids = old
+    .map((item) => (typeof item === 'number' ? item : item?.id))
+    .filter((id) => Number.isSafeInteger(id) && id > 0)
+  if (old.some((item) => typeof item !== 'number')) cache.set(key, ids)
+  return ids
 }
-
-export function useRooms(client: Client, exit: () => void, notice: Notifier) {
-  const [rooms, setRooms] = useState<Room[]>([])
-  const [me, setUser] = useState<User>(client.user)
-  const [activeId, setActive] = useState(0)
+export function useRooms(client: Client, exit: () => void, notice: (s: string) => void) {
+  const [active, setRoom] = useState<Room>()
+  const [members, setMembers] = useState<Member[]>()
+  const [me, setUser] = useState(client.user)
   const [status, setStatus] = useState<'connecting' | 'up' | 'down'>('connecting')
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
   const [revision, bump] = useState(0)
-  const [pins, setPins] = useState<number[]>(() => (client.demo ? [1] : cache.get(client.key + 'pins', [])))
-  const [saved, setSaved] = useState<Message[]>(() => (client.demo ? [] : cache.get(client.key + 'saved', [])))
-  const [typing, setTyping] = useState<Record<number, { name: string; until: number }>>({})
+  const rewrites = useRef(0)
+  const revalidate = useRef(0)
+  const [saved, setSaved] = useState(() => savedKeys(client.key + 'saved'))
+  const savedRef = useRef(saved)
+  const [typing, setTyping] = useState('')
+  const [recalled, setRecalled] = useState<ReadonlySet<number>>(new Set())
+  const [profiles, setProfiles] = useState<ReadonlyMap<number, User>>(new Map())
   const listeners = useRef(new Set<(e: Incoming) => void>())
   const link = useRef<Link | undefined>(undefined)
-  const readThrough = useRef(new Map<number, number>())
-  const ask = useRef(0),
-    first = useRef(true),
-    current = useRef(0),
-    alive = useRef(true)
-  const sorted = useMemo(
-    () =>
-      [...rooms].sort(
-        (a, b) =>
-          Number(pins.includes(b.id)) - Number(pins.includes(a.id)) || order(b) - order(a) || b.id - a.id,
-      ),
-    [rooms, pins],
-  )
-  const active = rooms.find((r) => r.id === activeId)
-  const select = useCallback(
-    (id: number) => {
-      current.current = id
-      setActive(id)
-      if (id && !client.demo) cache.set(client.key + 'current', id)
+  const roomId = useRef(0),
+    alive = useRef(true),
+    ask = useRef(0),
+    roster = useRef(0),
+    readThrough = useRef(0)
+  const removeSaved = useCallback(
+    (ids: number[]) => {
+      const next = savedRef.current.filter((id) => !ids.includes(id))
+      if (next.length === savedRef.current.length) return
+      savedRef.current = next
+      setSaved(next)
+      cache.set(client.key + 'saved', next)
     },
     [client],
   )
-
+  const rememberRecall = useCallback(
+    (message: Message) => {
+      if (!message.recalled || !alive.current) return
+      setRecalled((prev) => (prev.has(message.id) ? prev : new Set(prev).add(message.id)))
+      removeSaved([message.id])
+      setRoom((r) => {
+        if (!r) return r
+        const last = r.lastMessage
+        if (last?.id === message.id) return { ...r, lastMessage: message }
+        if (last?.replyTo?.id === message.id) return { ...r, lastMessage: { ...last, replyTo: null } }
+        return r
+      })
+      for (const fn of listeners.current) fn({ type: 'recall', message })
+    },
+    [removeSaved],
+  )
+  const reloadMembers = useCallback(async () => {
+    const id = roomId.current
+    if (!id) return
+    const seq = ++roster.current
+    try {
+      const data = await client.info(id)
+      if (seq !== roster.current || !alive.current) return
+      setMembers(data.members)
+      setRoom((prev) => (prev ? { ...prev, onlineCount: data.members.length } : prev))
+    } catch {
+      if (seq === roster.current && alive.current) setMembers(undefined)
+    }
+  }, [client])
   const refresh = useCallback(async () => {
     const seq = ++ask.current
     try {
-      const fresh = await client.rooms()
-      if (seq !== ask.current || !alive.current) return
+      const plaza = (await client.rooms()).find((r) => r.isPlaza)
+      if (!alive.current || seq !== ask.current) return
+      if (!plaza) throw Error('广场暂时不可用')
+      roomId.current = plaza.id
+      setRoom((old) => {
+        const last = old?.lastMessage
+        if (last && last.id > (plaza.lastMessage?.id || 0))
+          return { ...plaza, lastMessage: last, unread: old!.unread }
+        return !plaza.lastMessage || plaza.lastMessage.id <= readThrough.current
+          ? { ...plaza, unread: 0 }
+          : plaza
+      })
       setError('')
-      // A room snapshot can arrive after a newer socket message or a read receipt.
-      setRooms((old) =>
-        fresh.map((room) => {
-          const cached = old.find((r) => r.id === room.id)
-          if (cached?.lastMessage && cached.lastMessage.id > (room.lastMessage?.id || 0)) {
-            return { ...room, lastMessage: cached.lastMessage, unread: cached.unread }
-          }
-          return room.lastMessage && room.lastMessage.id <= (readThrough.current.get(room.id) || 0)
-            ? { ...room, unread: 0 }
-            : room
-        }),
-      )
-      const ids = new Set(fresh.map((r) => r.id))
-      if (!client.demo) {
-        setSaved((prev) => {
-          const next = prev.filter((m) => ids.has(m.roomId))
-          if (next.length !== prev.length) cache.set(client.key + 'saved', next)
-          return next.length === prev.length ? prev : next
-        })
-      }
-      const lastId = cache.get(client.key + 'current', 0)
-      if (current.current && !ids.has(current.current)) select(0)
-      const example = first.current && client.demo && params.get('preview') !== 'list'
-      if (!current.current && fresh.length && (!thin() || example)) {
-        select(client.demo && ids.has(1) ? 1 : ids.has(lastId) ? lastId : fresh[0].id)
-      }
-      first.current = false
-      bump((r) => r + 1)
+      void reloadMembers()
     } catch (e) {
-      if (seq === ask.current) setError(errorText(e))
+      if (seq === ask.current && alive.current) setError(errorText(e))
     } finally {
-      if (seq === ask.current) setLoading(false)
+      if (seq === ask.current && alive.current) setLoading(false)
     }
-  }, [client, select])
-
-  const applyRead = useCallback((id: number, last: number) => {
-    if (last <= (readThrough.current.get(id) || 0)) return
-    readThrough.current.set(id, last)
-    setRooms((rows) =>
-      rows.map((r) =>
-        r.id === id && r.unread && (!r.lastMessage || r.lastMessage.id <= last) ? { ...r, unread: 0 } : r,
-      ),
-    )
+  }, [client, reloadMembers])
+  const applyRead = useCallback((last: number) => {
+    readThrough.current = Math.max(last, readThrough.current)
+    setRoom((r) => (r?.unread && (!r.lastMessage || r.lastMessage.id <= last) ? { ...r, unread: 0 } : r))
   }, [])
-
   const delivered = useCallback(
     (m: Message) => {
-      setRooms((rows) =>
-        rows.map((r) =>
-          r.id !== m.roomId || (r.lastMessage && r.lastMessage.id >= m.id)
-            ? r
-            : {
-                ...r,
-                lastMessage: m,
-                unread: r.unread + (m.user.id === client.user.id ? 0 : 1),
-              },
-        ),
+      if (m.recalled) {
+        rememberRecall(m)
+        return
+      }
+      setRoom((r) =>
+        !r || r.id !== m.roomId || (r.lastMessage?.id || 0) >= m.id
+          ? r
+          : {
+              ...r,
+              lastMessage: m,
+              unread: r.unread + (m.user.id === client.user.id || m.id <= readThrough.current ? 0 : 1),
+            },
       )
-      setTyping((prev) => {
-        if (!prev[m.roomId]) return prev
-        const copy = { ...prev }
-        delete copy[m.roomId]
-        return copy
-      })
+      setTyping('')
+    },
+    [client, rememberRecall],
+  )
+  const updated = useCallback(
+    (user: User) => {
+      if (!alive.current) return
+      setProfiles((prev) => new Map(prev).set(user.id, user))
+      setMembers((old) => old?.map((m) => (m.id === user.id ? { ...m, ...user } : m)))
+      if (user.id === client.user.id) {
+        client.user = { ...client.user, ...user }
+        setUser(client.user)
+      }
     },
     [client],
   )
+  const invalidate = useCallback(() => {
+    if (!alive.current) return
+    ++roster.current
+    ++ask.current
+    clearTimeout(revalidate.current)
+    setMembers(undefined)
+    setTyping('')
+    setProfiles(new Map())
+    setRoom((r) => (r ? { ...r, lastMessage: null, onlineCount: 0, unread: 0 } : r))
+    bump(++rewrites.current)
+    void refresh()
+  }, [refresh])
+  useEffect(() => {
+    const id = active?.id
+    if (!id || !savedRef.current.length) return
+    // Resolve references with the viewer's current permissions, including
+    // recalls and blocks that took place while this device was disconnected.
+    let live = true
+    revalidate.current = window.setTimeout(async () => {
+      const ids = savedRef.current
+      for (let i = 0; live && i < ids.length; i += 100) {
+        const batch = ids.slice(i, i + 100)
+        try {
+          const page = await client.history(id, { ids: batch.join(',') })
+          if (!live) return
+          const visible = new Set(page.messages.filter((m) => !m.recalled).map((m) => m.id))
+          removeSaved(batch.filter((key) => !visible.has(key)))
+        } catch {
+          // A temporary service error does not mean the saved item was removed.
+          return
+        }
+      }
+    }, 350)
+    return () => {
+      live = false
+      clearTimeout(revalidate.current)
+    }
+  }, [client, active?.id, revision, removeSaved])
+  const block = useCallback(
+    async (userId: number, blocked: boolean) => {
+      const epoch = rewrites.current
+      await client.block(userId, blocked)
+      if (epoch === rewrites.current) invalidate()
+      notice(blocked ? '已屏蔽，可在设置中解除' : '已解除屏蔽')
+    },
+    [client, invalidate, notice],
+  )
   useEffect(() => {
     alive.current = true
-    let timer = 0
+    let ready = false,
+      timer = 0,
+      typingTimer = 0,
+      infoTimer = 0
+    const scheduleRoster = () => {
+      if (!infoTimer)
+        infoTimer = window.setTimeout(() => {
+          infoTimer = 0
+          void reloadMembers()
+        }, 140)
+    }
     const reload = () => {
       clearTimeout(timer)
-      timer = window.setTimeout(() => void refresh(), 160)
-    }
-    let ready = false
-    function updateUser() {
-      client
-        .me()
-        .then((user) => {
-          if (!alive.current) return
-          client.user = user
-          setUser(user)
-        })
-        .catch(() => {})
+      timer = window.setTimeout(() => void refresh(), 190)
     }
     const receive = (event: Incoming) => {
       if (!alive.current) return
@@ -143,121 +204,126 @@ export function useRooms(client: Client, exit: () => void, notice: Notifier) {
           return
         case 'down':
           setStatus('down')
+          setMembers(undefined)
+          setTyping('')
+          ++roster.current
           break
         case 'ready':
           setStatus('up')
-          if (ready || !client.demo) reload()
+          if (ready) {
+            invalidate()
+            void client
+              .me()
+              .then(updated)
+              .catch(() => {})
+          } else void refresh()
           ready = true
-          updateUser()
+          break
+        case 'accountDeleted':
+        case 'blocks':
+          invalidate()
+          break
+        case 'mute':
+          updated({ ...client.user, mutedUntil: event.mutedUntil })
+          if (!event.mutedUntil) notice('禁言已解除')
           break
         case 'rooms':
-          if (event.readThrough) applyRead(event.roomId, event.readThrough)
+          if (event.readThrough) applyRead(event.readThrough)
           else reload()
           break
         case 'message':
           delivered(event.message)
           break
+        case 'recall':
+          rememberRecall(event.message)
+          reload()
+          return
+        case 'profile':
+          updated(event.user)
+          ++roster.current
+          scheduleRoster()
+          break
+        case 'presence':
+          ++roster.current
+          setRoom((r) => (r ? { ...r, onlineCount: event.onlineCount } : r))
+          scheduleRoster()
+          break
         case 'typing':
-          setTyping((prev) => ({
-            ...prev,
-            [event.roomId]: { name: event.user.name, until: Date.now() + 3800 },
-          }))
+          setTyping(event.user.name)
+          clearTimeout(typingTimer)
+          typingTimer = window.setTimeout(() => setTyping(''), 3500)
           break
       }
       for (const listener of listeners.current) listener(event)
     }
     link.current = client.connect(receive)
-    void refresh()
+    if (!roomId.current) void refresh()
     const visible = () => {
       if (!document.hidden) {
         reload()
         for (const fn of listeners.current) fn({ type: 'ready' })
       }
     }
-    const resize = () => {
-      if (!thin() && !current.current) reload()
-    }
-    const query = matchMedia('(max-width: 759px)')
     document.addEventListener('visibilitychange', visible)
-    query.addEventListener('change', resize)
     return () => {
       alive.current = false
       clearTimeout(timer)
+      clearTimeout(typingTimer)
+      clearTimeout(infoTimer)
       link.current?.disconnect()
       document.removeEventListener('visibilitychange', visible)
-      query.removeEventListener('change', resize)
     }
-  }, [client, exit, delivered, refresh, applyRead])
-
-  useEffect(() => {
-    const items = Object.entries(typing)
-    if (!items.length) return
-    const firstExpiry = Math.min(...items.map(([, t]) => t.until))
-    const id = window.setTimeout(
-      () =>
-        setTyping((prev) => Object.fromEntries(Object.entries(prev).filter(([, t]) => t.until > Date.now()))),
-      Math.max(0, firstExpiry - Date.now() + 25),
-    )
-    return () => clearTimeout(id)
-  }, [typing])
+  }, [client, exit, delivered, refresh, applyRead, reloadMembers, rememberRecall, updated, invalidate, notice])
   const mark = useCallback(
     async (id: number, last: number) => {
       await client.read(id, last)
-      applyRead(id, last)
+      applyRead(last)
     },
     [client, applyRead],
   )
-
-  function pin(room: Room) {
-    const next = pins.includes(room.id) ? pins.filter((id) => id !== room.id) : [...pins, room.id]
-    if (!client.demo) cache.set(client.key + 'pins', next)
-    setPins(next)
-  }
   function bookmark(m: Message) {
-    const had = saved.some((s) => s.id === m.id)
-    const next = had ? saved.filter((s) => s.id !== m.id) : [m, ...saved]
-    if (!client.demo && !cache.set(client.key + 'saved', next)) return notice('本机可用空间不足')
+    if (m.recalled || recalled.has(m.id)) return
+    const ids = savedRef.current
+    const had = ids.includes(m.id)
+    const next = had ? ids.filter((id) => id !== m.id) : [m.id, ...ids]
+    if (!cache.set(client.key + 'saved', next)) return notice('本机可用空间不足')
+    savedRef.current = next
     setSaved(next)
-    notice(had ? '已取消收藏' : '已收藏到本机')
+    notice(had ? '已取消收藏' : '已收藏')
   }
-  function open(room: Room) {
-    setRooms((prev) => [room, ...prev.filter((r) => r.id !== room.id)])
-    select(room.id)
-    void refresh()
+  async function profile(data: Profile) {
+    updated(await client.profile(data))
   }
-  async function profile(avatar: number) {
-    const user = await client.profile(avatar)
-    client.user = user
-    setUser(user)
-    if (!client.demo) {
-      const session = cache.get<Record<string, unknown> | null>('session', null)
-      if (session) cache.set('session', { ...session, user })
-    }
-    await refresh()
+  async function recall(m: Message) {
+    const removed = await client.recall(m)
+    rememberRecall(removed)
+    play('recalled')
   }
   return {
-    rooms: sorted,
     me,
     active,
+    members,
     status,
     revision,
     error,
     loading,
     typing,
-    pins,
     saved,
     client,
     link,
     listeners,
-    select,
-    pin,
     bookmark,
-    open,
+    block,
     refresh,
     delivered,
     mark,
     profile,
     notice,
+    recall,
+    recalled,
+    profiles,
+    reloadMembers,
+    removeSaved,
   }
 }
 export type Rooms = ReturnType<typeof useRooms>

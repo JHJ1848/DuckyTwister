@@ -1,0 +1,21 @@
+/* Independent scale preserves translations used to position controls. */
+@media (prefers-reduced-motion: no-preference) {
+  button:enabled:not([aria-disabled='true']):not(.window-controls button) {
+    transition:
+      color 0.15s,
+      background-color 0.15s,
+      opacity 0.15s,
+      box-shadow 0.15s,
+      scale 165ms cubic-bezier(0.2, 1.6, 0.35, 1);
+  }
+  @media (hover: hover) and (pointer: fine) {
+    button:enabled:not([aria-disabled='true']):not(.window-controls button):hover {
+      scale: 1.012;
+    }
+  }
+  button:enabled:not([aria-disabled='true']):not(.window-controls button)[data-pressed] {
+    scale: 0.975;
+    transition-duration: 65ms;
+    transition-timing-function: ease-out;
+  }
+}

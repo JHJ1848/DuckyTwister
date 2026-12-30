@@ -1,0 +1,348 @@
+.shell,
+.restore {
+  width: 100%;
+  height: 100%;
+}
+.shell {
+  display: flex;
+  isolation: isolate;
+}
+.conversation,
+.shell > .blank {
+  flex: 1;
+}
+.roster {
+  display: flex;
+  flex-direction: column;
+  flex: none;
+  width: calc(clamp(238px, 21vw, 308px) + var(--left));
+  padding-left: var(--left);
+  background: var(--side);
+  border-right: 1px solid var(--line);
+}
+.club-brand {
+  display: flex;
+  align-items: center;
+  gap: 11px;
+  min-height: calc(77px + var(--top));
+  padding: var(--top) 22px 0;
+  border-bottom: 1px solid var(--line);
+}
+.club-brand h1 {
+  font-size: 20px;
+  font-weight: 700;
+  letter-spacing: -0.035em;
+}
+.people {
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 13px;
+}
+.roster .people {
+  flex: 1;
+  padding: 24px 14px 0;
+}
+.people-heading {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--muted);
+}
+.roster .people-heading {
+  padding-left: 10px;
+}
+.people-heading > span {
+  font: 600 12px/20px system-ui;
+  min-width: 22px;
+  padding-inline: 6px;
+  text-align: center;
+  border-radius: 8px;
+  color: var(--mint);
+  background: var(--selected);
+}
+.member-list {
+  overflow: auto;
+  overscroll-behavior: contain;
+  min-height: 0;
+}
+.member-list > div {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 10px;
+  border-radius: 14px;
+}
+.member-list > div:hover {
+  background: var(--hover);
+}
+.member-list b,
+.my-profile b {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  font-weight: 500;
+  font-size: 14px;
+}
+.member-list small {
+  font-size: 11px;
+  padding: 1px 7px;
+  background: var(--input);
+  border-radius: 6px;
+}
+.online-face {
+  position: relative;
+}
+.online-face:after {
+  position: absolute;
+  content: '';
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  right: -1px;
+  bottom: -1px;
+  background: var(--ind);
+  box-shadow: 0 0 0 2px var(--side);
+}
+.member-list .hint {
+  padding: 6px 10px;
+}
+.roster footer {
+  border-top: 1px solid var(--line);
+  display: flex;
+  align-items: center;
+  gap: 3px;
+  padding: 16px 14px calc(16px + var(--bottom)) 21px;
+}
+.my-profile {
+  min-height: 42px;
+  gap: 11px;
+  min-width: 0;
+  flex: 1;
+  justify-content: flex-start;
+}
+.my-profile:hover b {
+  color: var(--mint);
+}
+.chat-heading {
+  display: flex;
+  gap: 14px;
+  align-items: center;
+  justify-content: flex-start;
+}
+.presence {
+  min-width: 0;
+  color: var(--muted);
+  margin: 0;
+  font-size: 13px;
+  gap: 6px;
+}
+.presence i {
+  background: var(--ind);
+  flex: none;
+}
+.typing {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  font-size: 13px;
+  color: var(--mint);
+}
+.head-tools .icon-btn {
+  border-radius: 13px;
+}
+.conversation {
+  --max: 1140px;
+}
+
+[data-theme='light'] .composer {
+  box-shadow:
+    0 6px 24px #2b2b2b08,
+    0 2px 5px #2b2b2b04;
+}
+[data-theme='light'] .send {
+  background: #181818;
+}
+[data-theme='light'] .send:disabled {
+  background: #ebebeb;
+  color: #737373;
+  opacity: 1;
+}
+.message-menu {
+  position: fixed;
+  z-index: 10;
+  display: grid;
+  width: 148px;
+  overflow: auto;
+  gap: 2px;
+  border-radius: 15px;
+  padding: 5px;
+  background: var(--panel);
+  border: 1px solid var(--line);
+  box-shadow:
+    0 9px 30px #18181822,
+    0 1px 6px #2222220d;
+  animation: menu-in 0.11s ease-out;
+}
+.message-menu button {
+  justify-content: flex-start;
+  min-height: 36px;
+  gap: 12px;
+  border-radius: 10px;
+  font-size: 14px;
+  padding-inline: 12px;
+}
+.message-menu button:hover,
+.message-menu button:focus-visible {
+  background: var(--hover);
+  outline: none;
+}
+.message-menu svg {
+  width: 17px;
+  height: 17px;
+  color: var(--muted);
+}
+.message-menu .recall-action,
+.message-menu .recall-action svg {
+  color: var(--red);
+}
+.recalled {
+  color: var(--muted);
+  font-size: 12px;
+  text-align: center;
+  margin: 14px auto 0;
+  max-width: 90%;
+  overflow-wrap: anywhere;
+  animation: appear 0.18s ease-out;
+}
+.recalled + .message {
+  margin-top: 20px;
+}
+.payload:focus-visible {
+  outline: 2px solid var(--mint);
+  outline-offset: 3px;
+  border-radius: 14px;
+}
+.bubble a {
+  color: var(--mint);
+  text-decoration-thickness: 1px;
+  text-underline-offset: 3px;
+  overflow-wrap: anywhere;
+}
+.mine .bubble a {
+  color: #424242;
+}
+.bubble a:hover {
+  text-decoration-thickness: 2px;
+}
+.message:last-child:not(.highlight) .payload {
+  animation: appear 0.14s ease-out;
+}
+@keyframes appear {
+  from {
+    opacity: 0.35;
+    transform: translateY(3px);
+  }
+}
+@keyframes menu-in {
+  from {
+    opacity: 0.6;
+    transform: translateY(-2px) scale(0.98);
+  }
+}
+@media (max-width: 950px) {
+  .roster {
+    width: 224px;
+  }
+  .club-brand {
+    padding-inline: 17px;
+  }
+  .club-brand h1 {
+    font-size: 18px;
+  }
+  .roster footer {
+    padding-inline: 12px;
+  }
+  .conversation {
+    --edge: 20px;
+  }
+}
+@media (max-width: 759px) {
+  .roster {
+    display: none;
+  }
+  .chat-header {
+    background: var(--panel);
+    padding-inline: 17px 9px;
+    gap: 6px;
+    min-height: calc(65px + var(--top));
+  }
+  .conversation {
+    --edge: 15px;
+  }
+  .chat-heading {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr);
+    gap: 1px 10px;
+    align-content: center;
+    justify-content: stretch;
+  }
+  .chat-heading h2 {
+    grid-column: 1 / -1;
+    font-size: 18px;
+  }
+  .presence {
+    font-size: 12px;
+  }
+  .typing {
+    font-size: 12px;
+  }
+  .head-tools {
+    gap: 1px;
+  }
+  .message-menu {
+    width: 154px;
+  }
+  .message-menu button {
+    min-height: 43px;
+    font-size: 15px;
+  }
+  .member-list > div {
+    padding: 9px 1px;
+  }
+  .member-list b {
+    font-size: 15px;
+  }
+  .details .member-list {
+    overflow: visible;
+  }
+  .details .people {
+    flex: none;
+  }
+  .payload,
+  .payload a {
+    -webkit-touch-callout: none;
+  }
+}
+@media (max-width: 355px) {
+  .conversation {
+    --edge: 11px;
+  }
+  .chat-header {
+    padding-inline: 13px 5px;
+  }
+  .head-tools .icon-btn {
+    width: 40px;
+  }
+}
+@media (max-height: 500px) {
+  .chat-header,
+  .club-brand {
+    min-height: calc(54px + var(--top));
+  }
+  .roster .people {
+    padding-top: 10px;
+  }
+}

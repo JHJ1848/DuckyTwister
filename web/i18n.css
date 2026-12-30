@@ -1,0 +1,8 @@
+html:not(:lang(zh)) :is(.auth-heading h2, .dialog h2, .wordmark h1, .account-section h3) {
+  overflow-wrap: anywhere;
+  line-height: 1.25;
+}
+html:not(:lang(zh)) :is(.login, .dialog, .message-menu, .voice-dock) button:not(.icon-btn) {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}

@@ -17,18 +17,27 @@ import java.util.Map;
 final class LocalContent extends WebViewClient {
     private final AssetManager assets;
     private final Runnable onReady;
+    private final ExternalLinkHandler onExternalLink;
 
-    LocalContent(AssetManager assets, Runnable onReady) {
+    interface ExternalLinkHandler {
+        boolean open(Uri uri);
+    }
+
+    LocalContent(AssetManager assets, Runnable onReady, ExternalLinkHandler onExternalLink) {
         this.assets = assets;
         this.onReady = onReady;
+        this.onExternalLink = onExternalLink;
     }
 
     @Override public void onPageFinished(WebView view, String url) {
         if (isEntry(Uri.parse(url))) onReady.run();
     }
 
-    private static boolean local(Uri uri) {
-        return "https".equals(uri.getScheme()) && "localhost".equals(uri.getEncodedAuthority());
+    static boolean local(Uri uri) {
+        return "https".equalsIgnoreCase(uri.getScheme())
+                && "localhost".equalsIgnoreCase(uri.getHost())
+                && uri.getEncodedUserInfo() == null
+                && (uri.getPort() == -1 || uri.getPort() == 443);
     }
 
     static boolean isEntry(Uri uri) {
@@ -36,17 +45,25 @@ final class LocalContent extends WebViewClient {
     }
 
     @Override public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {
-        return !request.isForMainFrame() || !isEntry(request.getUrl());
+        if (!request.isForMainFrame()) return true;
+        Uri destination = request.getUrl();
+        if (isEntry(destination)) return false;
+        if ("GET".equalsIgnoreCase(request.getMethod()) && request.hasGesture()) {
+            onExternalLink.open(destination);
+        }
+        return true;
     }
 
     @Override public WebResourceResponse shouldInterceptRequest(WebView view, WebResourceRequest request) {
         Uri uri = request.getUrl();
         if (request.isForMainFrame() && !isEntry(uri)) return missing();
         if (!local(uri)) {
-            if ("http".equals(uri.getScheme()) && "127.0.0.1:47831".equals(uri.getEncodedAuthority())
+            if ("http".equalsIgnoreCase(uri.getScheme())
+                    && "127.0.0.1:47831".equalsIgnoreCase(uri.getEncodedAuthority())
                     && uri.getPath() != null && uri.getPath().startsWith("/api/")) return null;
             // Cross-origin fetches remain subject to the page's CSP and the server's CORS.
-            if ("https".equals(uri.getScheme()) && !"localhost".equalsIgnoreCase(uri.getHost())) return null;
+            if ("https".equalsIgnoreCase(uri.getScheme())
+                    && !"localhost".equalsIgnoreCase(uri.getHost())) return null;
             if ("data".equals(uri.getScheme()) || "blob".equals(uri.getScheme())) return null;
             return missing();
         }
@@ -61,7 +78,7 @@ final class LocalContent extends WebViewClient {
             headers.put("Referrer-Policy", "no-referrer");
             if (isEntry(uri)) {
                 headers.put("Content-Security-Policy", "default-src 'self'; script-src 'self'; "
-                        + "style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; "
+                        + "style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; media-src 'self' blob:; "
                         + "connect-src 'self' https: wss: http://127.0.0.1:47831 ws://127.0.0.1:47831; font-src 'self'; "
                         + "object-src 'none'; frame-src 'none'; base-uri 'none'; form-action 'none'");
             }

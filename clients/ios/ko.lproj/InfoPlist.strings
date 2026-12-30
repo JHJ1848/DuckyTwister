@@ -1,0 +1,4 @@
+"CFBundleDisplayName" = "Ducky Twister";
+"NSPhotoLibraryUsageDescription" = "채팅에서 공유할 사진을 선택합니다.";
+"NSMicrophoneUsageDescription" = "음성 메시지 녹음 시에만 마이크를 사용합니다.";
+"NSCameraUsageDescription" = "채팅에서 공유할 사진을 촬영합니다.";

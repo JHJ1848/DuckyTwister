@@ -1,78 +1,79 @@
+import { BirdSticker } from './Sticker'
+import { reading, useReading } from './visibility'
+import { number } from './i18n'
 import { Fragment, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
-import {
-  ArrowDown,
-  Bookmark,
-  Check,
-  ChevronLeft,
-  Copy,
-  Ellipsis,
-  ImagePlus,
-  Images,
-  MessageCircle,
-  Reply,
-  Search,
-  UserRoundPlus,
-} from 'lucide-react'
+import { ArrowDown, Bookmark, Check, ImagePlus, Images, Search, Settings2, UsersRound } from 'lucide-react'
+import { Outgoing, useOutbox } from './Outbox'
 import { Composer, type Drafts } from './Composer'
-import type { Incoming, Member, Message, Quote } from './model'
-import { copy, day, errorText, quote, time } from './model'
-import { Avatar, Dialog, Empty, IconButton, PhotoView, Row, Spinner } from './ui'
+import type { Incoming, Message, Quote } from './model'
+import { day, errorText, quote, time } from './model'
+import { Avatar, IconButton, PhotoView, Spinner } from './ui'
 import type { Rooms } from './useRooms'
+import type { Panel } from './Panels'
+import { MessageMenu, useMessageMenu } from './MessageMenu'
+import { TaggedText, useTags } from './TimelineExtras'
+import { VoicePlayer } from './Voice'
 
 function merge(old: Message[], next: Message[]) {
+  if (next.length === 1) {
+    const latest = old.at(-1)
+    if (!latest || latest.id < next[0].id) return [...old, next[0]]
+    if (latest === next[0]) return old
+  }
   const all = new Map(old.map((m) => [m.id, m]))
-  for (const m of next) all.set(m.id, m)
+  for (const m of next) if (!all.get(m.id)?.recalled) all.set(m.id, m)
   return Array.from(all.values()).sort((a, b) => a.id - b.id)
 }
 type Props = {
   chat: Rooms
-  drafts: Drafts
   compact: boolean
-  members: Member[]
-  demoConnect: () => void
-  panel: (p: 'info' | 'search' | 'album' | 'invite') => void
+  panel: (p: Panel) => void
   showPhoto: (m: Message) => void
-  draftChange: () => void
-  jump?: Message
+  jump?: Pick<Message, 'id' | 'roomId'>
+  replies: (m: Message) => void
   clearJump: () => void
 }
-export function Conversation({
-  chat,
-  drafts,
-  compact,
-  members,
-  panel,
-  showPhoto,
-  draftChange,
-  jump,
-  clearJump,
-  demoConnect,
-}: Props) {
-  const { active, client, listeners, notice, mark, saved, typing, me } = chat
+export function Conversation({ chat, compact, panel, showPhoto, jump, clearJump, replies }: Props) {
+  const { active, client, listeners, notice, mark, typing, me, profiles, recalled } = chat
   const room = active!,
-    id = room.id,
-    composing = typing[id]
+    id = room.id
+  const tags = useTags(chat)
+  const [gap, setGap] = useState<number>()
+  const drafts = useRef<Drafts>(new Map())
+  const { menu, close, bind } = useMessageMenu()
+  const [recallIssue, setRecallIssue] = useState<{ id: number; text: string }>()
+  async function recall(m: Message) {
+    setRecallIssue(undefined)
+    try {
+      await chat.recall(m)
+    } catch (e) {
+      setRecallIssue({ id: m.id, text: errorText(e) })
+    }
+  }
   const [messages, setMessages] = useState<Message[]>([])
+  const outbox = useOutbox(chat, messages)
   const [older, setOlder] = useState(false)
   const [busy, setBusy] = useState(true)
   const [paging, setPaging] = useState(false)
   const [issue, setIssue] = useState('')
   const [tryAgain, reload] = useState(0)
   const [reply, setReply] = useState<Quote>()
-  const [buttons, showButtons] = useState<Message>()
+
   const [highlight, setHighlight] = useState(0)
   const [scrolled, setScrolled] = useState(false)
   const [file, setFile] = useState<File>()
   const [drop, setDrop] = useState(false)
   const list = useRef<HTMLDivElement>(null)
   const frame = useRef<HTMLElement>(null)
+  // Keep only a position across permission changes. Re-fetch all visible content.
+  const anchor = useRef<{ id: number; offset: number } | undefined>(undefined)
   const stick = useRef(true),
     prevHeight = useRef<number | undefined>(undefined)
   const lastId = useRef(0),
     read = useRef(0),
-    content = useRef<Message[]>([]),
-    tap = useRef(0)
+    content = useRef<Message[]>([])
   const goBottom = useCallback(() => {
+    anchor.current = undefined
     stick.current = true
     setScrolled(false)
     const el = list.current
@@ -80,7 +81,7 @@ export function Conversation({
   }, [])
   const trackPosition = useCallback(() => {
     const el = list.current
-    if (!el) return
+    if (!el || anchor.current) return
     // A jump within a short thread need not emit a native scroll event.
     stick.current = el.scrollHeight - el.scrollTop - el.clientHeight < 54
     setScrolled(!stick.current)
@@ -88,8 +89,8 @@ export function Conversation({
   const clearReply = useCallback(() => setReply(undefined), [])
   const clearDrop = useCallback(() => setFile(undefined), [])
   const turn = useRef(0)
-  // Fetch the head once. On reconnect, page forward from the last committed id, then merge
-  // live frames by server id so simultaneous HTTP and WebSocket acknowledgements stay singular.
+  // Reopen history after socket interruption: old messages may now be tombstones.
+  // Foreground sync uses the last committed id. HTTP and live frames merge by id.
   useEffect(() => {
     let alive = true,
       fetching = false,
@@ -103,11 +104,23 @@ export function Conversation({
       fetching = true
       try {
         if (!loaded) {
-          const page = await client.history(id)
+          let page = await client.history(id)
           if (!alive) return
-          setMessages((prev) => merge(prev, page.messages))
+          let fresh = page.messages
+          // Reopen the reader's previous neighborhood without retaining a stale
+          // message or fetching an unlimited backlog after a long absence.
+          for (
+            let i = 0;
+            i < 4 && page.more && anchor.current && fresh.length && fresh[0].id > anchor.current.id;
+            i++
+          ) {
+            page = await client.history(id, { before: fresh[0].id, limit: 80 })
+            if (!alive) return
+            fresh = [...page.messages, ...fresh]
+          }
+          setMessages((prev) => merge(prev, fresh))
           setOlder(page.more)
-          lastId.current = page.messages.at(-1)?.id || 0
+          lastId.current = fresh.at(-1)?.id || 0
           loaded = true
         } else {
           let more = true
@@ -134,11 +147,28 @@ export function Conversation({
       }
     }
     const event = (ev: Incoming) => {
+      if (ev.type === 'down') {
+        close()
+        setReply(undefined)
+        return
+      }
+      if (ev.type === 'recall') {
+        setMessages((prev) =>
+          prev.map((m) =>
+            m.id === ev.message.id
+              ? ev.message
+              : m.replyTo?.id === ev.message.id
+                ? { ...m, replyTo: { ...m.replyTo, recalled: true, hasImage: false, text: '' } }
+                : m,
+          ),
+        )
+        return
+      }
       if (ev.type === 'ready') void load()
       if (ev.type === 'message' && ev.message.roomId === id) {
         const m = ev.message
         if (loaded && !fetching) lastId.current = Math.max(lastId.current, m.id)
-        if (m.user.id === client.user.id) stick.current = true
+        if (m.user.id === client.user.id && !anchor.current) stick.current = true
         setMessages((prev) => merge(prev, [m]))
       }
     }
@@ -154,31 +184,76 @@ export function Conversation({
       alive = false
       observer.disconnect()
       listeners.current.delete(event)
-      clearTimeout(tap.current)
+      turn.current++
     }
-  }, [id, client, listeners, tryAgain, goBottom, trackPosition])
+  }, [id, client, listeners, tryAgain, goBottom, trackPosition, chat.revision, close])
+  useLayoutEffect(() => {
+    const el = list.current
+    if (el && !stick.current && !anchor.current) {
+      const top = el.getBoundingClientRect().top
+      const first = Array.from(el.querySelectorAll<HTMLElement>('[data-message]')).find(
+        (node) => node.getBoundingClientRect().bottom > top + 1,
+      )
+      if (first)
+        anchor.current = { id: Number(first.dataset.message), offset: first.getBoundingClientRect().top - top }
+    }
+    setMessages([])
+    setGap(undefined)
+    setBusy(true)
+    setOlder(false)
+    setReply(undefined)
+    lastId.current = 0
+    prevHeight.current = undefined
+    setPaging(false)
+    stick.current = !anchor.current
+    close()
+  }, [chat.revision, close])
 
   useLayoutEffect(() => {
     content.current = messages
+    const viewport = list.current
+    const position = anchor.current
+    if (position && viewport) {
+      if (busy || issue) return
+      const nodes = Array.from(viewport.querySelectorAll<HTMLElement>('[data-message]'))
+      const node = nodes.find((item) => Number(item.dataset.message) >= position.id) ?? nodes.at(-1)
+      anchor.current = undefined
+      if (node) {
+        const exact = Number(node.dataset.message) === position.id
+        viewport.scrollTop +=
+          node.getBoundingClientRect().top -
+          viewport.getBoundingClientRect().top -
+          (exact ? position.offset : 0)
+      }
+      trackPosition()
+      return
+    }
+    // Bound long-running sessions without disturbing someone reading older messages.
+    // Earlier messages remain pageable from the server.
+    if (messages.length > 320 && stick.current && !paging && !menu) {
+      setMessages(messages.slice(-180))
+      setOlder(true)
+    }
     if (prevHeight.current !== undefined && list.current) {
       list.current.scrollTop = list.current.scrollHeight - prevHeight.current
       prevHeight.current = undefined
     } else if (stick.current) goBottom()
     else trackPosition()
-  }, [messages, goBottom, trackPosition])
+  }, [messages, goBottom, trackPosition, paging, menu, busy, issue, outbox.items.length])
+  const visible = useReading()
   const latest = messages.at(-1)?.id
   useEffect(() => {
-    if (!latest || scrolled || busy || read.current >= latest) return
+    if (!latest || scrolled || busy || !room.unread || read.current >= latest) return
     let timer = 0
     const seen = () => {
-      if (document.hidden || !stick.current || read.current >= latest) return
+      if (!reading() || !stick.current || read.current >= latest) return
       clearTimeout(timer)
       timer = window.setTimeout(() => {
-        if (document.hidden || !stick.current) return
+        if (!reading() || !stick.current) return
         mark(id, latest)
           .then(() => (read.current = Math.max(read.current, latest)))
           .catch(() => {})
-      }, 280)
+      }, 650)
     }
     seen()
     document.addEventListener('visibilitychange', seen)
@@ -186,18 +261,41 @@ export function Conversation({
       clearTimeout(timer)
       document.removeEventListener('visibilitychange', seen)
     }
-  }, [latest, scrolled, busy, id, mark, chat.status])
+  }, [visible, latest, scrolled, busy, id, mark, chat.status, room.unread])
 
   async function prepend() {
     if (!older || paging || !messages.length) return
+    const seq = ++turn.current
     setPaging(true)
     try {
       const page = await client.history(id, { before: messages[0].id })
+      if (seq !== turn.current) return
       const el = list.current
       if (el) prevHeight.current = el.scrollHeight - el.scrollTop
       stick.current = false
       setMessages((prev) => merge(prev, page.messages))
       setOlder(page.more)
+    } catch (e) {
+      notice(errorText(e))
+    } finally {
+      setPaging(false)
+    }
+  }
+  const markTag = useRef(async (_id: number) => {})
+  markTag.current = async (target) => {
+    if (tags.inbox.ids.includes(target)) await tags.read(target)
+  }
+  async function fillGap() {
+    if (!gap || paging) return
+    const seq = ++turn.current
+    setPaging(true)
+    try {
+      const boundary = content.current.find((x) => x.id > gap)?.id
+      const page = await client.history(id, { after: gap, limit: 60 })
+      if (seq !== turn.current) return
+      const last = page.messages.at(-1)?.id
+      setGap(page.more && last && boundary && last < boundary ? last : undefined)
+      setMessages((prev) => merge(prev, page.messages))
     } catch (e) {
       notice(errorText(e))
     } finally {
@@ -212,20 +310,30 @@ export function Conversation({
       if (!found()) {
         setPaging(true)
         try {
-          const previous = content.current
-          let before = previous[0]?.id
-          const results: Message[] = []
-          while (before && before > target && seq === turn.current && list.current) {
-            const page = await client.history(id, { before, limit: 80 })
-            results.push(...page.messages)
-            if (!page.more || !page.messages.length) {
-              setOlder(false)
-              break
+          if (client.imV2) {
+            const page = await client.history(id, { around: target, limit: 42 })
+            if (seq !== turn.current) return
+            const recent = content.current.slice(-40)
+            const end = page.messages.at(-1)?.id
+            setGap(page.moreAfter && end && end < (recent[0]?.id || 0) ? end : undefined)
+            setMessages(merge(page.messages, recent))
+            setOlder(page.more)
+          } else {
+            const previous = content.current
+            let before = previous[0]?.id
+            const results: Message[] = []
+            while (results.length < 240 && before && before > target && seq === turn.current && list.current) {
+              const page = await client.history(id, { before, limit: 80 })
+              results.push(...page.messages)
+              if (!page.more || !page.messages.length) {
+                setOlder(false)
+                break
+              }
+              before = page.messages[0]?.id
             }
-            before = page.messages[0]?.id
+            if (seq !== turn.current) return
+            setMessages((prev) => merge(prev, results))
           }
-          if (seq !== turn.current) return
-          setMessages((prev) => merge(prev, results))
         } catch (e) {
           notice(errorText(e))
           return
@@ -241,9 +349,14 @@ export function Conversation({
             trackPosition()
             return
           }
-          el.scrollIntoView({ block: 'center' })
+          if (seq !== turn.current) return
+          el.scrollIntoView({
+            block: 'center',
+            behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth',
+          })
           trackPosition()
           setHighlight(target)
+          if (client.imV2) void markTag.current(target)
         }),
       )
     },
@@ -259,54 +372,18 @@ export function Conversation({
     const timer = setTimeout(() => setHighlight(0), 2000)
     return () => clearTimeout(timer)
   }, [highlight])
-  const copied = async (m: Message) => {
-    try {
-      await copy(m.text)
-      notice('已复制')
-    } catch (e) {
-      notice(errorText(e))
-    }
-    showButtons(undefined)
-  }
-  const isSaved = (m: Message) => saved.some((s) => s.id === m.id)
-  const actions = (m: Message) => {
-    const star = isSaved(m)
-    return (
-      <div className="actions">
-        <IconButton label="回复" onClick={() => setReply(quote(m))}>
-          <Reply />
-        </IconButton>
-        {m.text && (
-          <IconButton label="复制消息" onClick={() => void copied(m)}>
-            <Copy />
-          </IconButton>
-        )}
-        <IconButton
-          label={star ? '取消收藏' : '收藏'}
-          onClick={() => chat.bookmark(m)}
-          className={star ? 'marked' : ''}
-        >
-          <Bookmark fill={star ? 'currentColor' : 'none'} />
-        </IconButton>
-      </div>
-    )
-  }
-  function press(e: React.PointerEvent, m: Message) {
-    if (e.pointerType === 'mouse' && !matchMedia('(max-width:759px)').matches) return
-    clearTimeout(tap.current)
-    tap.current = window.setTimeout(() => showButtons(m), 520)
-  }
-  const release = () => clearTimeout(tap.current)
-  const replyMessage = (m: Message) => {
-    showButtons(undefined)
-    setReply(quote(m))
-  }
+
+  const selected = menu && messages.find((m) => m.id === menu.id && !m.recalled && !recalled.has(m.id))
   return (
     <section
       className="conversation"
       ref={frame}
       aria-label={room.name}
       onDragOver={(e) => {
+        if ((e.target as Element).closest('.sticker-panel')) {
+          setDrop(false)
+          return
+        }
         if (e.dataTransfer.types.includes('Files')) {
           e.preventDefault()
           setDrop(true)
@@ -318,58 +395,50 @@ export function Conversation({
       onDrop={(e) => {
         e.preventDefault()
         setDrop(false)
+        if ((e.target as Element).closest('.sticker-panel')) return
         if (e.dataTransfer.files[0]) setFile(e.dataTransfer.files[0])
       }}
     >
       <header className="chat-header">
-        <IconButton label="返回聊天室" className="mobile-only back" onClick={() => chat.select(0)}>
-          <ChevronLeft size={26} />
-        </IconButton>
-        <button className="chat-heading" onClick={() => panel('info')} aria-label={room.name + ' · 房间信息'}>
-          <h2>{room.name}</h2>
+        <button className="chat-heading" onClick={() => panel('info')} aria-label="广场 · 在线成员">
+          <h2>广场</h2>
           <span className="presence">
-            {composing ? (
-              <span className="accent">{composing.name} 正在输入…</span>
-            ) : chat.status === 'down' ? (
-              <>正在重连…</>
-            ) : (
+            {chat.status === 'up' ? (
               <>
                 <i />
-                {room.onlineCount} 人在线<span className="dot-sep">·</span>
-                {room.memberCount} 位成员
+                {number(room.onlineCount)} 人在线
               </>
+            ) : chat.status === 'down' ? (
+              '正在重连…'
+            ) : (
+              '正在连接…'
             )}
           </span>
+          {typing && chat.status === 'up' && <span className="typing">{typing} 正在输入…</span>}
         </button>
         <div className="head-tools">
-          {client.demo && (
-            <button className="mobile-only live-link" onClick={demoConnect}>
-              预览
+          {tags.inbox.count > 0 && (
+            <button className="tag-jump" onClick={() => void locate(tags.inbox.ids[0])} aria-label="有人 @ 我">
+              @ {number(tags.inbox.count)}
             </button>
           )}
-          <div className="faces-bar">
-            <button className="stack" aria-label="查看成员" title="查看成员" onClick={() => panel('info')}>
-              {members.slice(0, 4).map((user) => (
-                <Avatar user={user} key={user.id} size={31} />
-              ))}
-            </button>
-            <IconButton label="邀请成员" className="add-member" onClick={() => panel('invite')}>
-              <UserRoundPlus size={17} />
-            </IconButton>
-          </div>
-          <span className="separator" />
           <IconButton label="搜索消息" onClick={() => panel('search')}>
             <Search />
           </IconButton>
-          <IconButton label="房间相册" className="album-btn" onClick={() => panel('album')}>
+          <IconButton label="相册" className="album-btn" onClick={() => panel('album')}>
             <Images />
           </IconButton>
-          <IconButton label="房间信息" onClick={() => panel('info')}>
-            <Ellipsis size={23} />
+          <IconButton label="我的收藏" className="saved-btn" onClick={() => panel('saved')}>
+            <Bookmark />
+          </IconButton>
+          <IconButton className="mobile-only" label="在线成员" onClick={() => panel('info')}>
+            <UsersRound />
+          </IconButton>
+          <IconButton className="mobile-only" label="设置" onClick={() => panel('settings')}>
+            <Settings2 />
           </IconButton>
         </div>
       </header>
-
       <div className="timeline">
         <div
           className="scroll"
@@ -395,99 +464,142 @@ export function Conversation({
                 <Spinner />
               </div>
             )}
-            {!busy && !issue && !messages.length && (
-              <Empty icon={<MessageCircle />} title="还没有消息">
-                {room.memberCount < 2 ? (
-                  <button className="text-btn" onClick={() => panel('invite')}>
-                    邀请朋友加入
-                  </button>
-                ) : (
-                  <p>发条消息，和大家打个招呼。</p>
-                )}
-              </Empty>
-            )}
+
             {messages.map((m, index) => {
               const prev = messages[index - 1],
                 self = m.user.id === me.id
-              const user = self ? me : members.find((u) => u.id === m.user.id) || m.user
+              const user = self ? me : profiles.get(m.user.id) || m.user
               const startDay =
                 !prev || new Date(prev.createdAt).toDateString() !== new Date(m.createdAt).toDateString()
-              const follow = !startDay && m.user.id === prev.user.id && m.createdAt - prev.createdAt < 120000
+              const follow =
+                !startDay &&
+                !prev.recalled &&
+                !recalled.has(prev.id) &&
+                m.user.id === prev.user.id &&
+                m.createdAt - prev.createdAt < 120000
               const stamp = time(m.createdAt)
+              const parent = m.replyTo
               return (
                 <Fragment key={m.id}>
+                  {gap && prev?.id === gap && (
+                    <button className="gap-next" disabled={paging} onClick={() => void fillGap()}>
+                      加载中间的消息
+                    </button>
+                  )}
                   {startDay && (
                     <div className="date">
                       <span>{day(m.createdAt)}</span>
                     </div>
                   )}
-                  <article
-                    className={
-                      'message' +
-                      (self ? ' mine' : '') +
-                      (follow ? ' follow' : '') +
-                      (highlight === m.id ? ' highlight' : '')
-                    }
-                    data-message={m.id}
-                    aria-label={user.name + ' ' + stamp}
-                  >
-                    {!follow && (
-                      <span className="message-face" title={user.name}>
-                        <Avatar user={user} size={38} />
-                      </span>
-                    )}
-                    <div className="content">
+                  {m.recalled || recalled.has(m.id) ? (
+                    <p data-message={m.id} className="recalled">
+                      {self ? '你' : user.name}撤回了一条消息
+                    </p>
+                  ) : (
+                    <article
+                      className={
+                        'message' +
+                        (self ? ' mine' : '') +
+                        (follow ? ' follow' : '') +
+                        (highlight === m.id ? ' highlight' : '')
+                      }
+                      data-message={m.id}
+                      aria-label={user.name + ' ' + stamp}
+                    >
                       {!follow && (
-                        <div className="meta">
-                          {!self && <b>{user.name}</b>}
-                          <time>{stamp}</time>
-                          {self && (
-                            <Check
-                              size={14}
-                              strokeWidth={2.4}
-                              aria-label={client.demo ? '已在本机显示' : '已送达服务端'}
-                            />
-                          )}
-                        </div>
-                      )}
-                      <div className="message-line">
-                        <div
-                          className={'payload' + (m.image ? ' picture' : '')}
-                          onPointerDown={(e) => press(e, m)}
-                          onPointerMove={release}
-                          onPointerUp={release}
-                          onPointerCancel={release}
+                        <button
+                          className="message-face"
+                          title={self ? user.name : '@ ' + user.name}
+                          disabled={self}
+                          onClick={() => tags.tag(user)}
                           onContextMenu={(e) => {
-                            if (window.getSelection()?.toString()) return
                             e.preventDefault()
-                            showButtons(m)
+                            tags.tag(user)
                           }}
                         >
-                          {m.replyTo && (
-                            <button className="quoted" onClick={() => void locate(m.replyTo!.id)}>
-                              <b>{m.replyTo.user.name}</b>
-                              <span>
-                                {m.replyTo.hasImage ? '[图片] ' : ''}
-                                {m.replyTo.text}
-                              </span>
-                            </button>
+                          <Avatar user={user} size={38} />
+                        </button>
+                      )}
+                      <div className="content">
+                        {!follow && (
+                          <div className="meta">
+                            {!self && <b>{user.name}</b>}
+                            <time>{stamp}</time>
+                            {self && <Check size={14} strokeWidth={2.4} aria-label="已送达服务端" />}
+                          </div>
+                        )}
+                        <div className="message-line">
+                          {self && follow && (
+                            <Check className="delivery-clock" size={13} aria-label="已送达服务端" />
                           )}
-                          {m.image && <PhotoView client={client} message={m} open={() => showPhoto(m)} />}
-                          {m.text && (
-                            <div className="bubble" dir="auto">
-                              {m.text}
-                            </div>
-                          )}
+                          <div
+                            className={
+                              'payload' +
+                              (m.stickerId || m.officialSticker
+                                ? ' sticker-message'
+                                : m.image
+                                  ? ' picture'
+                                  : '')
+                            }
+                            {...bind(m.id, () => setReply(quote(m)))}
+                          >
+                            {parent && (
+                              <button className="quoted" onClick={() => void locate(parent.id)}>
+                                <b>{(profiles.get(parent.user.id) || parent.user).name}</b>
+                                <span>
+                                  {parent.recalled || recalled.has(parent.id)
+                                    ? '消息已撤回'
+                                    : (parent.stickerId || parent.officialSticker
+                                        ? '[表情] '
+                                        : parent.hasVoice
+                                          ? '[语音] '
+                                          : parent.hasImage
+                                            ? '[图片] '
+                                            : '') + parent.text}
+                                </span>
+                              </button>
+                            )}
+                            {m.officialSticker && <BirdSticker id={m.officialSticker} />}
+                            {m.voice && <VoicePlayer client={client} message={m} />}
+                            {m.image && <PhotoView client={client} message={m} open={() => showPhoto(m)} />}
+                            {m.text && (
+                              <div className="bubble" dir="auto">
+                                <TaggedText message={m} me={me.id} view={tags.view} />
+                              </div>
+                            )}
+                          </div>
                         </div>
-                        {actions(m)}
+                        {recallIssue?.id === m.id && (
+                          <div className="post-error" role="alert">
+                            {recallIssue.text}
+                            <button onClick={() => void recall(m)}>重新撤回</button>
+                          </div>
+                        )}
                       </div>
-                    </div>
-                  </article>
+                    </article>
+                  )}
                 </Fragment>
               )
             })}
+            {outbox.items.map((item, i) => (
+              <Outgoing
+                key={item.clientId}
+                percent={outbox.upload?.id === item.clientId ? outbox.upload.percent : undefined}
+                item={item}
+                chat={chat}
+                retry={outbox.retry}
+                discard={outbox.discard}
+                follow={
+                  i > 0 ||
+                  (messages.at(-1)?.user.id === me.id &&
+                    !messages.at(-1)?.recalled &&
+                    item.at - (messages.at(-1)?.createdAt || 0) < 120000)
+                }
+              />
+            ))}
           </div>
         </div>
+        {tags.card}
         {scrolled && (
           <button className="to-bottom" onClick={goBottom} aria-label="回到最新消息">
             <ArrowDown size={17} />
@@ -498,13 +610,27 @@ export function Conversation({
       <Composer
         chat={chat}
         compact={compact}
-        drafts={drafts}
+        drafts={drafts.current}
+        mention={tags.mention}
+        clearMention={() => tags.setMention(undefined)}
+        recent={Array.from(
+          new Map(
+            messages
+              .slice(-64)
+              .reverse()
+              .filter((m) => !m.recalled && m.user.id !== me.id)
+              .map((m) => [m.user.id, profiles.get(m.user.id) || m.user]),
+          ).values(),
+        ).slice(0, 12)}
         reply={reply}
         clearReply={clearReply}
         drop={file}
         clearDrop={clearDrop}
-        sent={goBottom}
-        draftChange={draftChange}
+        sent={(post) => {
+          if (!outbox.enqueue(post)) return false
+          goBottom()
+          return true
+        }}
       />
       {drop && (
         <div className="drop">
@@ -512,21 +638,19 @@ export function Conversation({
           松开添加图片
         </div>
       )}
-      {buttons && (
-        <Dialog title="消息操作" className="small-dialog" close={() => showButtons(undefined)}>
-          <div className="rows">
-            <Row label="回复" icon={<Reply />} onClick={() => replyMessage(buttons)} />
-            {buttons.text && <Row label="复制消息" icon={<Copy />} onClick={() => void copied(buttons)} />}
-            <Row
-              label={isSaved(buttons) ? '取消收藏' : '收藏'}
-              icon={<Bookmark />}
-              onClick={() => {
-                chat.bookmark(buttons)
-                showButtons(undefined)
-              }}
-            />
-          </div>
-        </Dialog>
+
+      {menu && selected && (
+        <MessageMenu
+          key={menu.id}
+          target={menu}
+          message={selected}
+          chat={chat}
+          close={close}
+          mention={() => tags.tag(profiles.get(selected.user.id) || selected.user)}
+          replies={() => replies(selected)}
+          reply={() => setReply(quote(selected))}
+          recall={() => void recall(selected)}
+        />
       )}
     </section>
   )

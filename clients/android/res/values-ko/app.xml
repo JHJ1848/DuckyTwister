@@ -1,0 +1,4 @@
+<resources>
+    <string name="app_name">Ducky Twister</string>
+    <string name="picker_unavailable">이미지 선택기를 열 수 없습니다</string>
+</resources>
